@@ -1,0 +1,150 @@
+/*
+ * WiVRn VR streaming
+ * Copyright (C) 2026  dark
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+// A box fixed in the room, inside which the streamed image is cut out to show passthrough.
+// Everything here is plain maths, tested by tools/passthrough_box_test.cpp
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+struct passthrough_box
+{
+	// Middle of the marked front edge, at the height of the marked corners, in stage space
+	glm::vec3 origin{0};
+	// Rotation around the vertical axis. In box axes, +x is along the front edge and -z goes towards the back
+	float yaw = 0;
+	float width = 0;
+	float depth = 0;
+	// Extra room around the marked surface, in metres
+	float above = default_above;
+	float below = default_below;
+	float front = default_front;
+	float sides = default_sides;
+
+	static constexpr float default_above = 0.25;
+	static constexpr float default_below = 0.05;
+	static constexpr float default_front = 0.10;
+	static constexpr float default_sides = 0.03;
+
+	static constexpr float min_width = 0.05;
+	static constexpr float min_depth = 0.03;
+
+	bool valid() const
+	{
+		return width >= min_width and depth >= min_depth;
+	}
+
+	// front_a and front_b are the two ends of the front edge in any order, back is any point on the back edge
+	static passthrough_box from_points(glm::vec3 front_a, glm::vec3 front_b, glm::vec3 back, const passthrough_box & margins)
+	{
+		passthrough_box box = margins;
+		box.origin = (front_a + front_b) * 0.5f;
+		// tilted edges make a level box: use the average height
+		glm::vec3 edge = front_b - front_a;
+		edge.y = 0;
+		box.width = glm::length(edge);
+		box.depth = 0;
+		if (box.width < 1e-4f)
+			return box;
+
+		glm::vec3 x = edge / box.width;
+		glm::vec3 z{-x.z, 0, x.x}; // cross(x, up)
+		float d = -glm::dot(back - box.origin, z);
+		if (d < 0)
+		{
+			// the corners were given right to left
+			x = -x;
+			d = -d;
+		}
+		box.depth = d;
+		// rotation around y maps (1, 0, 0) to (cos, 0, -sin)
+		box.yaw = std::atan2(-x.z, x.x);
+		return box;
+	}
+
+	struct volume
+	{
+		glm::vec3 center;
+		glm::vec3 half;
+		glm::mat3 to_box; // rotation from stage axes to box axes
+	};
+
+	volume get_volume() const
+	{
+		const glm::mat3 to_world = glm::mat3_cast(glm::angleAxis(yaw, glm::vec3{0, 1, 0}));
+		const glm::vec3 half{
+		        std::max(width / 2 + sides, 0.005f),
+		        std::max((above + below) / 2, 0.005f),
+		        std::max((depth + front) / 2, 0.005f),
+		};
+		return {
+		        .center = origin + to_world * glm::vec3{0, (above - below) / 2, (front - depth) / 2},
+		        .half = half,
+		        .to_box = glm::transpose(to_world),
+		};
+	}
+
+	enum class mode
+	{
+		off = 0,
+		cutout = 1, // passthrough inside the box, stream outside
+		marking = 2, // passthrough everywhere, the box is a translucent highlight
+	};
+
+	// Shader parameters, for one eye. The box is scaled to a [-1, 1] cube.
+	// Ray direction for normalised device coordinates (x, y): dx * x + dy * y + d0
+	struct uniform
+	{
+		glm::vec4 dx{0}; // w: mode
+		glm::vec4 dy{0};
+		glm::vec4 d0{0};
+		glm::vec4 eye{0};
+	};
+
+	// The headset only corrects the streamed image for rotation when displaying it, so a pixel ends up
+	// in the direction it had when rendered, seen from the current eye position.
+	//
+	// image_orientation: orientation of the streamed image
+	// eye_position: position of the eye at display time
+	// tan_*: field of view of the streamed image, angles have the OpenXR sign convention
+	uniform get_uniform(mode m, glm::quat image_orientation, glm::vec3 eye_position, float tan_left, float tan_right, float tan_up, float tan_down) const
+	{
+		if (m == mode::off)
+			return {};
+
+		const volume v = get_volume();
+		const glm::mat3 rot = v.to_box * glm::mat3_cast(image_orientation);
+		// y points down in vulkan
+		const glm::vec3 dx = rot * glm::vec3{(tan_right - tan_left) / 2, 0, 0} / v.half;
+		const glm::vec3 dy = rot * glm::vec3{0, (tan_down - tan_up) / 2, 0} / v.half;
+		const glm::vec3 d0 = rot * glm::vec3{(tan_right + tan_left) / 2, (tan_up + tan_down) / 2, -1} / v.half;
+		const glm::vec3 eye = v.to_box * (eye_position - v.center) / v.half;
+
+		return {
+		        .dx = {dx, float(m)},
+		        .dy = {dy, 0},
+		        .d0 = {d0, 0},
+		        .eye = {eye, 0},
+		};
+	}
+};

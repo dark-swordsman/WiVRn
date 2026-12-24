@@ -418,6 +418,9 @@ void scenes::stream::gui_settings(float)
 		                .pitch = config.override_foveation_pitch,
 		                .distance = config.override_foveation_distance,
 		        }); },
+	        .enter_box_marking = [this] {
+		        marking = box_marking{.box = application::get_config().box};
+		        next_gui_status = stream_tab::foveation_settings; },
 	};
 
 	switch (current_settings_page)
@@ -446,6 +449,9 @@ void scenes::stream::gui_settings(float)
 			break;
 		case settings_page::theme:
 			wivrn::gui::settings_theme(ctx);
+			break;
+		case settings_page::passthrough_box:
+			wivrn::gui::settings_passthrough_box(ctx);
 			break;
 	}
 }
@@ -524,6 +530,116 @@ void scenes::stream::gui_foveation_settings(float predicted_display_period)
 	}
 
 	foveation_center.set_manual_mode(override);
+}
+
+void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predicted_display_period)
+{
+	using step = box_marking::step;
+	auto & m = *marking;
+
+	// Front tip of the right controller: where the pointer starts
+	std::optional<glm::vec3> tip;
+	if (auto aim = application::locate_controller(application::space(xr::spaces::aim_right), application::space(xr::spaces::world), predicted_display_time))
+		tip = aim->first + glm::mat3_cast(aim->second) * input->offset[xr::spaces::aim_right].first;
+
+	const bool ok_state = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
+	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	const bool ok = ok_state and not m.ok_held;
+	const bool cancel = cancel_state and not m.cancel_held;
+	m.ok_held = ok_state;
+	m.cancel_held = cancel_state;
+
+	// Small highlight without margins until the box is complete
+	const auto highlight = [](glm::vec3 a, glm::vec3 b, glm::vec3 back) {
+		return passthrough_box::from_points(a, b, back, {.above = 0.01, .below = 0.01, .front = 0.01, .sides = 0.01});
+	};
+
+	ImGui::PushFont(nullptr, constants::gui::font_size_large);
+	if (m.current != step::adjust and not tip)
+		ImGui::TextUnformatted(_S("Hold the right controller where the headset can see it"));
+
+	const auto instruction = [](int number, const std::string & text) {
+		ImGui::Text("%d/3  %s", number, text.c_str());
+		ImGui::TextUnformatted(_S("Touch it with the front tip of the right controller, then press A"));
+		ImGui::TextUnformatted(_S("Press B to cancel"));
+	};
+
+	bool too_small = false;
+	switch (m.current)
+	{
+		case step::front_first:
+			instruction(1, _("Front left corner of the keyboard"));
+			m.box = highlight(tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}));
+			if (ok and tip)
+			{
+				m.points[0] = *tip;
+				m.current = step::front_second;
+			}
+			break;
+
+		case step::front_second:
+			instruction(2, _("Front right corner of the keyboard"));
+			if (tip)
+				m.box = highlight(m.points[0], *tip, *tip);
+			if (ok and tip)
+			{
+				m.points[1] = *tip;
+				if (m.box.width >= passthrough_box::min_width)
+					m.current = step::back;
+				else
+					too_small = true;
+			}
+			break;
+
+		case step::back:
+			instruction(3, _("Anywhere on the back edge"));
+			if (tip)
+				m.box = highlight(m.points[0], m.points[1], *tip);
+			if (ok and tip)
+			{
+				m.points[2] = *tip;
+				const auto box = passthrough_box::from_points(m.points[0], m.points[1], m.points[2], application::get_config().box);
+				if (box.valid())
+				{
+					m.box = box;
+					m.current = step::adjust;
+				}
+				else
+					too_small = true;
+			}
+			break;
+
+		case step::adjust: {
+			// Maximum speed 30 cm/s
+			const float speed = 0.3f * predicted_display_period;
+			m.box.above = std::clamp<float>(m.box.above + speed * application::read_action_float(settings_adjust).value_or(std::pair{0, 0}).second, 0, 1);
+			m.box.front = std::clamp<float>(m.box.front - speed * application::read_action_float(foveation_distance).value_or(std::pair{0, 0}).second, 0, 0.6);
+
+			ImGui::TextUnformatted(fmt::format(_F("Right stick: space above the keys, {:.0f} cm"), m.box.above * 100).c_str());
+			ImGui::TextUnformatted(fmt::format(_F("Left stick: space in front, {:.0f} cm"), m.box.front * 100).c_str());
+			ImGui::TextUnformatted(_S("Press A to save or B to cancel"));
+
+			if (ok)
+			{
+				auto & config = application::get_config();
+				config.box = m.box;
+				config.box_enabled = true;
+				config.save();
+				spdlog::info("Passthrough box saved: origin ({}, {}, {}), yaw {}, size {}x{}", m.box.origin.x, m.box.origin.y, m.box.origin.z, m.box.yaw, m.box.width, m.box.depth);
+				// show the result straight away
+				next_gui_status = stream_tab::hidden;
+			}
+			break;
+		}
+	}
+	ImGui::PopFont();
+
+	if (ok and not too_small and tip)
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 50'000'000, 0, 0.7);
+
+	// marking is reset when the gui status changes
+	if (cancel)
+		next_gui_status = stream_tab::settings;
 }
 
 void scenes::stream::gui_applications()
@@ -646,6 +762,13 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 
 		stored_gui_status = gui_status;
 		gui_status = new_status;
+
+		// The window was closed while marking the box: forget the new corners
+		if (marking and gui_status != stream_tab::foveation_settings)
+		{
+			marking.reset();
+			stored_gui_status = stream_tab::settings;
+		}
 		gui_status_last_change = predicted_display_time;
 
 		// Override session state if the GUI is interactable
@@ -724,6 +847,14 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		switch (gui_status)
 		{
 			case stream_tab::foveation_settings: {
+				if (marking)
+				{
+					// Above the line of sight, to leave the view of the piano clear
+					imgui_ctx->layers()[0].orientation = head_position->second;
+					imgui_ctx->layers()[0].position = head_position->first + M * glm::vec3{0, 0.3, -1.2};
+					break;
+				}
+
 				auto override = foveation_center.get_manual_mode();
 
 				imgui_ctx->layers()[0].orientation = head_position->second;
@@ -889,7 +1020,10 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			break;
 
 		case stream_tab::foveation_settings:
-			gui_foveation_settings(predicted_display_period * 1.e-9f);
+			if (marking)
+				gui_box_marking(predicted_display_time, predicted_display_period * 1.e-9f);
+			else
+				gui_foveation_settings(predicted_display_period * 1.e-9f);
 			break;
 
 		case stream_tab::applications:
@@ -1031,6 +1165,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			settings_item(ICON_FA_LOCATION_CROSSHAIRS, _cS("tab label", "Tracking"), settings_page::tracking);
 			settings_item(ICON_FA_GEARS, _cS("tab label", "System"), settings_page::system);
 			settings_item(ICON_FA_PALETTE, _cS("tab label", "Theme"), settings_page::theme);
+			if (system.passthrough_supported() != xr::passthrough_type::none)
+				settings_item(ICON_FA_CUBE, _("Piano box"), settings_page::passthrough_box);
 
 			// pinned to the bottom
 			wivrn::ui::sidebar_footer();

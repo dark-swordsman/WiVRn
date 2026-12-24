@@ -188,8 +188,34 @@ private:
 		tracking,
 		theme,
 		system,
+		passthrough_box,
 	};
 	settings_page current_settings_page = settings_page::video;
+
+	// Marking the corners of the passthrough box. Uses stream_tab::foveation_settings as gui status because
+	// the tab list is shared with the server
+	struct box_marking
+	{
+		enum class step
+		{
+			front_first,
+			front_second,
+			back,
+			adjust,
+		};
+		step current = step::front_first;
+		std::array<glm::vec3, 3> points{};
+		::passthrough_box box;
+		// Buttons held when entering a step are ignored until they are released
+		bool ok_held = true;
+		bool cancel_held = true;
+	};
+	std::optional<box_marking> marking;
+	std::array<::passthrough_box::uniform, view_count> get_box_uniforms(
+	        const std::array<XrPosef, view_count> & pose,
+	        const std::array<XrFovf, view_count> & fov,
+	        XrTime display_time);
+	void gui_box_marking(XrTime predicted_display_time, float predicted_display_period);
 
 	// Tab currently being displayed
 	stream_tab gui_status = stream_tab::hidden;

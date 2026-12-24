@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "passthrough_box.h"
 #include "wivrn_discover.h"
 #include "wivrn_packets.h"
 
@@ -81,6 +82,10 @@ public:
 	// XR_META_boundary_visibility, the boundary is always shown outside passthrough
 	bool passthrough_boundary_enabled = false;
 	bool mic_unprocessed_audio = false;
+
+	// passthrough box, the geometry is in stage space
+	bool box_enabled = false;
+	passthrough_box box;
 
 	// Input forwarding, per device. Off by default; only effective if the server permits it.
 	bool forward_keyboard = false;

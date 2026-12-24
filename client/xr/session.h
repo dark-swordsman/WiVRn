@@ -51,6 +51,8 @@ class session : public utils::handle<XrSession, xrDestroySession>
 	PFN_xrRequestBoundaryVisibilityMETA xrRequestBoundaryVisibilityMETA = nullptr;
 	XrBoundaryVisibilityMETA runtime_boundary_visibility = XR_BOUNDARY_VISIBILITY_NOT_SUPPRESSED_META;
 	bool passthrough_boundary_enabled = true;
+	// passthrough only covers part of the view: never hide the boundary
+	bool partial_passthrough = false;
 	bool boundary_request_failed = false;
 
 	void update_boundary_visibility();
@@ -112,6 +114,10 @@ public:
 		return xrRequestBoundaryVisibilityMETA;
 	}
 	void set_passthrough_boundary_enabled(bool);
+	void set_partial_passthrough(bool partial)
+	{
+		partial_passthrough = partial;
+	}
 	void on_boundary_visibility_changed(XrBoundaryVisibilityMETA);
 };
 } // namespace xr

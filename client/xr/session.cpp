@@ -405,7 +405,7 @@ void xr::session::update_boundary_visibility()
 	if (not xrRequestBoundaryVisibilityMETA)
 		return;
 
-	auto v = not passthrough_boundary_enabled and not std::holds_alternative<std::monostate>(passthrough)
+	auto v = not passthrough_boundary_enabled and not partial_passthrough and not std::holds_alternative<std::monostate>(passthrough)
 	                 ? XR_BOUNDARY_VISIBILITY_SUPPRESSED_META
 	                 : XR_BOUNDARY_VISIBILITY_NOT_SUPPRESSED_META;
 	if (v == runtime_boundary_visibility)

@@ -852,6 +852,59 @@ void settings_system(const settings_context & ctx)
 		ImGui::OpenPopup("confirm disable in stream gui");
 }
 
+void settings_passthrough_box(const settings_context & ctx)
+{
+	auto & config = ctx.config;
+	auto & default_config = ctx.default_config;
+	std::vector<setting> list;
+	const auto marked = [&config] { return config.box.valid(); };
+	const std::string mark_first = _("Mark the piano first.");
+
+	list.push_back({
+	        .id = "##box_enabled",
+	        .label = _("Show the box"),
+	        .description = _("Shows the real room inside a box around your piano. Uses some headset power while enabled."),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [&config] { return config.box_enabled and config.box.valid(); },
+	        .set_bool = [&config](bool v) { config.box_enabled = v; config.save(); },
+	        .enabled = marked,
+	        .disabled_tooltip = mark_first,
+	});
+
+	list.push_back({
+	        .id = "##box_mark",
+	        .label = _("Position"),
+	        .description = _("Touch three corners of the keyboard with the right controller. Do it again if the box is no longer in the right place."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Mark the piano"),
+	        .on_click = ctx.enter_box_marking,
+	});
+
+	const auto margin = [&](const char * id, std::string label, std::string description, float passthrough_box::* member, int min, int max) {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(description),
+		        .ui = ui_kind::slider,
+		        .get_int = [&config, member] { return int(std::lround(config.box.*member * 100)); },
+		        .set_int = [&config, member](int v) { config.box.*member = v / 100.f; config.save(); },
+		        .v_min = min,
+		        .v_max = max,
+		        .fmt = "%d cm",
+		        .default_int = int(std::lround(default_config.box.*member * 100)),
+		        .enabled = marked,
+		        .disabled_tooltip = mark_first,
+		});
+	};
+	margin("##box_above", _("Space above the keys"), _("Make room for your hands."), &passthrough_box::above, 0, 100);
+	margin("##box_front", _("Space in front"), _("Towards you, for your wrists."), &passthrough_box::front, 0, 60);
+	margin("##box_sides", _("Space on the sides"), _("Added on the left and on the right."), &passthrough_box::sides, 0, 50);
+	margin("##box_below", _("Space below"), _("Below the marked corners."), &passthrough_box::below, 0, 100);
+
+	ui::page_header(_("Piano box"), _("See your real piano while in VR."));
+	render_settings(ctx, "##passthrough_box", list);
+}
+
 void settings_theme(const settings_context & ctx)
 {
 	ui::theme & theme = ui::current();

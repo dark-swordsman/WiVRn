@@ -150,6 +150,21 @@ config_field scalar(const char * key, T configuration::* member)
 			        c.*member = *v; },
 	};
 }
+
+config_field box_field(const char * key, float & (*member)(passthrough_box &))
+{
+	return {
+	        .save = [key, member](std::ostream & json, const configuration & c) {
+		        passthrough_box box = c.box;
+		        const float value = member(box);
+		        // inf and nan are not valid json
+		        if (std::isfinite(value))
+			        json << ",\"" << key << "\":" << value; },
+	        .load = [key, member](simdjson::dom::element root, configuration & c) {
+		        if (auto v = read_value<float>(root[key]))
+			        member(c.box) = *v; },
+	};
+}
 } // namespace
 
 bool configuration::check_feature(feature f) const
@@ -329,6 +344,17 @@ const std::vector<config_field> & configuration::config_fields()
 	        scalar("passthrough_enabled", &configuration::passthrough_enabled),
 	        scalar("passthrough_boundary_enabled", &configuration::passthrough_boundary_enabled),
 	        scalar("mic_unprocessed_audio", &configuration::mic_unprocessed_audio),
+	        scalar("box_enabled", &configuration::box_enabled),
+	        box_field("box_x", [](passthrough_box & b) -> float & { return b.origin.x; }),
+	        box_field("box_y", [](passthrough_box & b) -> float & { return b.origin.y; }),
+	        box_field("box_z", [](passthrough_box & b) -> float & { return b.origin.z; }),
+	        box_field("box_yaw", [](passthrough_box & b) -> float & { return b.yaw; }),
+	        box_field("box_width", [](passthrough_box & b) -> float & { return b.width; }),
+	        box_field("box_depth", [](passthrough_box & b) -> float & { return b.depth; }),
+	        box_field("box_above", [](passthrough_box & b) -> float & { return b.above; }),
+	        box_field("box_below", [](passthrough_box & b) -> float & { return b.below; }),
+	        box_field("box_front", [](passthrough_box & b) -> float & { return b.front; }),
+	        box_field("box_sides", [](passthrough_box & b) -> float & { return b.sides; }),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),
 	        scalar("forward_mouse", &configuration::forward_mouse),
 	        scalar("forward_gamepad", &configuration::forward_gamepad),

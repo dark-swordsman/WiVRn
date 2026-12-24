@@ -592,6 +592,8 @@ void scenes::stream::on_focused()
 
 void scenes::stream::on_unfocused()
 {
+	marking.reset();
+	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
 	world.clear();
 	input.reset();
@@ -1078,11 +1080,15 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const float scale = std::lerp(1, constants::stream::dimming_scale, x);
 		const float bias = std::lerp(0, constants::stream::dimming_bias, x);
 
+		const auto box = get_box_uniforms(pose, fov, frame_state.predictedDisplayTime);
+		const bool use_box = box[0].dx.w > 0;
+
 		defoveator->defoveate(command_buffer,
 		                      foveation,
 		                      images,
 		                      {scale, scale, scale, 1.},
 		                      {bias, bias, bias, 0.},
+		                      box,
 		                      image_index);
 
 #if WIVRN_USE_V4L2
@@ -1154,12 +1160,15 @@ void scenes::stream::render(const XrFrameState & frame_state)
 #endif
 		swapchain.release();
 
-		if (use_alpha)
+		// The user is still mostly in VR when only the box shows passthrough
+		session.set_partial_passthrough(use_box and not use_alpha);
+		const bool blend_stream = use_alpha or use_box;
+		if (blend_stream)
 			session.enable_passthrough(system);
 		else
 			session.disable_passthrough();
 
-		render_start(use_alpha, frame_state.predictedDisplayTime);
+		render_start(blend_stream, frame_state.predictedDisplayTime);
 
 		// full-FOV dummy layer for Meta foveation, used when cropping FOV
 		if (auto layer = foveation_center.get_layer())
@@ -1186,7 +1195,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 			        };
 		}
 		add_projection_layer(
-		        use_alpha ? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0,
+		        blend_stream ? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0,
 		        application::space(xr::spaces::world),
 		        layer_view);
 
@@ -1293,6 +1302,51 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	}
 
 	query_pool_filled = true;
+}
+
+std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
+        const std::array<XrPosef, view_count> & pose,
+        const std::array<XrFovf, view_count> & fov,
+        XrTime display_time)
+{
+	std::array<::passthrough_box::uniform, view_count> res{};
+
+	const auto & config = application::get_config();
+	auto mode = ::passthrough_box::mode::off;
+	::passthrough_box box;
+	if (marking)
+	{
+		box = marking->box;
+		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::cutout : ::passthrough_box::mode::marking;
+	}
+	else if (config.box_enabled and config.box.valid())
+	{
+		box = config.box;
+		mode = ::passthrough_box::mode::cutout;
+	}
+
+	if (mode == ::passthrough_box::mode::off or system.passthrough_supported() == xr::passthrough_type::none)
+		return res;
+
+	const auto [flags, views] = session.locate_views(viewconfig, display_time, application::space(xr::spaces::world));
+	const XrViewStateFlags required = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+	if ((flags & required) != required or views.size() < view_count)
+		return res;
+
+	for (size_t i = 0; i < view_count; ++i)
+	{
+		const auto & q = pose[i].orientation;
+		const auto & p = views[i].pose.position;
+		res[i] = box.get_uniform(
+		        mode,
+		        glm::quat(q.w, q.x, q.y, q.z),
+		        glm::vec3(p.x, p.y, p.z),
+		        std::tan(fov[i].angleLeft),
+		        std::tan(fov[i].angleRight),
+		        std::tan(fov[i].angleUp),
+		        std::tan(fov[i].angleDown));
+	}
+	return res;
 }
 
 void scenes::stream::exit()

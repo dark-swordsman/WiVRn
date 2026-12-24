@@ -54,6 +54,7 @@ struct settings_context
 	std::function<void()> on_streaming_changed;          // refresh rate / spacewarp / bitrate
 	std::function<void()> enter_foveation_adjust;        // thumbstick foveation sub-mode
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
+	std::function<void()> enter_box_marking;             // mark the corners of the passthrough box
 };
 
 void settings_video(const settings_context &);
@@ -64,5 +65,6 @@ void settings_devices(const settings_context &);
 bool settings_tracking(const settings_context &);
 void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
+void settings_passthrough_box(const settings_context &);
 
 } // namespace wivrn::gui

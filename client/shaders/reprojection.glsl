@@ -24,6 +24,12 @@ layout(push_constant) uniform pc
 	ivec4 a_rect;
 	vec4 scale;
 	vec4 bias;
+
+	// passthrough box, see passthrough_box.h
+	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking
+	vec4 box_dy;
+	vec4 box_d0;
+	vec4 box_eye;
 };
 
 #ifdef VERT_SHADER
@@ -32,10 +38,12 @@ layout (location = 0) in vec2 vPosition;
 layout (location = 1) in uvec2 vUV;
 
 layout(location = 0) out vec4 outUV;
+layout(location = 1) out vec2 outPosition;
 
 void main()
 {
 	gl_Position = vec4(vPosition, 0.0, 1.0);
+	outPosition = vPosition;
 	vec2 uv = vUV;
 	outUV.xy = (uv + rgb_rect.xy) / rgb_rect.zw;
 	outUV.zw = (uv + a_rect.xy) / a_rect.zw;
@@ -50,6 +58,7 @@ layout(constant_id = 1) const bool do_srgb = false;
 layout(set = 0, binding = 0) uniform sampler2D rgb[alpha + 1];
 
 layout(location = 0) in vec4 inUV;
+layout(location = 1) in vec2 inPosition;
 
 layout(location = 0) out vec4 outColor;
 
@@ -67,6 +76,26 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 	        sRGB_to_linear(x.g),
 	        sRGB_to_linear(x.b),
 	        x.a);
+}
+
+// How much of the pixel is inside the passthrough box
+float box_coverage()
+{
+	// Intersect the ray with the [-1, 1] cube
+	vec3 dir = box_dx.xyz * inPosition.x + box_dy.xyz * inPosition.y + box_d0.xyz;
+	dir = mix(dir, vec3(1e-6), lessThan(abs(dir), vec3(1e-6)));
+	vec3 inv = 1.0 / dir;
+	vec3 t1 = (-1.0 - box_eye.xyz) * inv;
+	vec3 t2 = (1.0 - box_eye.xyz) * inv;
+	vec3 near = min(t1, t2);
+	vec3 far = max(t1, t2);
+	float t_near = max(max(near.x, near.y), near.z);
+	float t_far = min(min(far.x, far.y), far.z);
+
+	// Negative outside of the outline: use it to get a soft edge, a few pixels wide
+	float inside = t_far - t_near;
+	float edge = clamp(inside / max(fwidth(inside) * 4.0, 1e-6), 0.0, 1.0);
+	return t_far > 0.0 ? edge : 0.0;
 }
 
 void main()
@@ -101,6 +130,18 @@ void main()
 		outColor.rgb /= outColor.a;
 		outColor = outColor * scale + bias;
 		outColor.rgb *= outColor.a;
+	}
+
+	if (box_dx.w > 0.5)
+	{
+		if (alpha == 0)
+			outColor.a = 1.0;
+
+		float coverage = box_coverage();
+		if (box_dx.w > 1.5)
+			outColor = vec4(0.05, 0.8, 0.3, 1.0) * 0.5 * coverage;
+		else
+			outColor *= 1.0 - coverage;
 	}
 }
 
