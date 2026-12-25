@@ -18,7 +18,7 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/shaders/reprojection.glsl` | `box_*` values, `box_edge()`, `box_coverage()`, `scan_strip()`, the cut-out at the end of `main()` | The push constants are full (128 bytes). If WiVRn adds any, ours must move to a uniform buffer |
 | `client/scenes/stream_defoveator.*` | Passes the box values to the shader | Order of the push constant struct must match the shader |
 | `client/scenes/stream.cpp`, `stream.h` | `get_box_uniforms()`, passthrough switched on for the box, corner marking, room scans (`update_scan`, `check_found_room`). While scanning, `get_box_uniforms()` replaces the stream's head position and field of view with the current ones, so the picture follows the head | `render()`: where passthrough is enabled and the layers are added |
-| `client/scenes/stream_gui.cpp` | Marking steps, countdown, `gui_room_tool()` (check points, fine-tuning), "Piano box" and "Debug" menu entries | We borrow `stream_tab::foveation_settings` for marking and recording, because the tab list is shared with the server |
+| `client/scenes/stream_gui.cpp` | Marking steps, countdown, `gui_room_tool()` (check points, fine-tuning, saved room view), "Piano box" and "Debug" menu entries | We borrow `stream_tab::foveation_settings` for marking and recording, because the tab list is shared with the server |
 | `client/scenes/gui_settings.*` | `settings_passthrough_box()`, `settings_debug()` and their hooks | The `setting` struct and `render_settings()` |
 | `client/configuration.*` | `box_*` and `scan_*` settings | The list of saved fields |
 | `client/xr/session.*` | `partial_passthrough`: keeps the headset's boundary visible when only the box shows the room | `update_boundary_visibility()` |
@@ -26,9 +26,9 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 ## Link with the PC (room scans)
 
 The app and `~/Projects/room-scan/recorder.py` talk over adb:
-- App to PC, in the log: `scanrec start <seconds> <begin ns> <end ns> <fps> <scale> <scan|find>`, `scanrec stop [ns]`, `scanrec cancel`, `scanfov <left> <right> <up> <down>`, `scanpose ...` (17 values per frame, then the frame number), `scanpoint <n> <x> <y> <z>`, `scanadjust <old x y z yaw> <new x y z yaw>`, `scanbox ...`, `scanroom save`.
+- App to PC, in the log: `scanrec start <seconds> <begin ns> <end ns> <fps> <scale> <scan|find>`, `scanrec stop [ns]`, `scanrec cancel`, `scanfov <left> <right> <up> <down>`, `scanpose ...` (17 values per frame, then the frame number), `scanpoint <n> <x> <y> <z>`, `scanview start`, `scanview stop`, `scanshift <turn> <x> <y> <z>`, `scanadjust <old x y z yaw> <new x y z yaw>`, `scanbox ...`, `scanroom save`.
 - PC to app, system properties: `debug.roomscan` = `<unix time> <status text>`, `debug.roomscan.box` = `<begin ns / 1000000> <x> <y> <z> <yaw> <width> <depth>`.
-- Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in steps of 6 cm and the quality 0 to 3, as 16 bit numbers.
+- Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in cm and a kind, as 16 bit numbers. Kind 0 to 3 is paint (6 cm squares) by quality, 4 a detail and 5 a surface of the saved room. **App and PC side must match:** up to piano10 the steps were 6 cm.
 - In the picture, while scanning: a black strip with 20 blue cells holding the frame number. Paint is pure blue, and the scanner reads only red. Strip layout: `scan_strip()` in the shader, `scan_code()` in `passthrough_box.h`, `code()` in `live.py`; change all three together.
 
 ## Moving to a new WiVRn version

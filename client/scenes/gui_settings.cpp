@@ -949,6 +949,15 @@ void settings_debug(const settings_context & ctx)
 	        .enabled = [&status] { return status.has_value(); },
 	});
 	list.push_back({
+	        .id = "##scan_view",
+	        .label = "Show the saved room",
+	        .description = "Draws the saved room as dots over the real one, after Find my room. You can move it by hand if it does not line up; the box moves with it.",
+	        .ui = ui_kind::button,
+	        .button_label = "Show",
+	        .on_click = ctx.show_room,
+	        .enabled = [&status] { return status.has_value(); },
+	});
+	list.push_back({
 	        .id = "##scan_tune",
 	        .label = "Fine-tune the box",
 	        .description = "Move the box by hand. Every change is written down, to find patterns in the error.",

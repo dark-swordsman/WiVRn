@@ -425,10 +425,14 @@ void scenes::stream::gui_settings(float)
 		        scan = scan_recording{.find = find};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .check_points = [this] {
-		        tool = room_tool{.points = true, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::points, .box = application::get_config().box};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .fine_tune = [this] {
-		        tool = room_tool{.points = false, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::box, .box = application::get_config().box};
+		        next_gui_status = stream_tab::foveation_settings; },
+	        .show_room = [this] {
+		        tool = room_tool{.what = room_tool::kind::room, .box = application::get_config().box};
+		        spdlog::info("scanview start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .save_scanned_room = [this] {
 		        log_box();
@@ -677,7 +681,7 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 	if (not tip)
 		ImGui::TextUnformatted("Hold the right controller where the headset can see it");
 
-	if (t.points)
+	if (t.what == room_tool::kind::points)
 	{
 		t.ok_held = ok_state;
 		// one step for each push of the stick
@@ -710,10 +714,23 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		{
 			if (t.grab)
 			{
-				t.box.origin += (aim->first - t.grab->first) * speed;
+				const glm::vec3 shift = (aim->first - t.grab->first) * speed;
 				const glm::vec3 a = t.grab->second * glm::vec3{0, 0, -1}, b = aim->second * glm::vec3{0, 0, -1};
+				float turn = 0;
 				if (std::hypot(a.x, a.z) > 0.3f and std::hypot(b.x, b.z) > 0.3f)
-					t.box.yaw += std::remainder(std::atan2(-b.x, -b.z) - std::atan2(-a.x, -a.z), float(2 * M_PI)) * speed;
+					turn = std::remainder(std::atan2(-b.x, -b.z) - std::atan2(-a.x, -a.z), float(2 * M_PI)) * speed;
+				if (t.what == room_tool::kind::room)
+				{
+					// Turn everything around the controller, so what is close to it stays close
+					const glm::mat3 r = glm::mat3_cast(glm::angleAxis(turn, glm::vec3{0, 1, 0}));
+					const glm::vec3 pivot = aim->first;
+					t.moved.shift = r * (t.moved.shift - pivot) + pivot + shift;
+					t.moved.yaw += turn;
+					t.box.origin = r * (t.box.origin - pivot) + pivot + shift;
+				}
+				else
+					t.box.origin += shift;
+				t.box.yaw += turn;
 			}
 			t.grab = aim;
 		}
@@ -722,11 +739,20 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 
 		const auto & old = application::get_config().box;
 		const glm::vec3 d = t.box.origin - old.origin;
-		ImGui::TextUnformatted("Hold A and move the right controller: the box follows slowly");
+		if (t.what == room_tool::kind::room)
+		{
+			ImGui::TextUnformatted("Blue-green dots: details. Orange dots: surfaces");
+			ImGui::TextUnformatted("Hold A and move the right controller: the saved room follows slowly");
+			ImGui::TextUnformatted(wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str());
+		}
+		else
+			ImGui::TextUnformatted("Hold A and move the right controller: the box follows slowly");
 		ImGui::TextUnformatted(fmt::format("Moved {:.1f} cm, turned {:.1f} degrees", glm::length(d) * 100, glm::degrees(t.box.yaw - old.yaw)).c_str());
 		ImGui::TextUnformatted("B: save and close");
 		if (cancel)
 		{
+			if (t.what == room_tool::kind::room and (glm::length(t.moved.shift) > 0.0005f or std::abs(t.moved.yaw) > 0.0002f))
+				spdlog::info("scanshift {:.6f} {:.5f} {:.5f} {:.5f}", t.moved.yaw, t.moved.shift.x, t.moved.shift.y, t.moved.shift.z);
 			if (glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f)
 			{
 				spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", old.origin.x, old.origin.y, old.origin.z, old.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
@@ -874,7 +900,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		}
 		if (tool and gui_status != stream_tab::foveation_settings)
 		{
-			tool.reset();
+			close_tool();
 			stored_gui_status = stream_tab::settings;
 		}
 		if (scan and gui_status != stream_tab::foveation_settings)

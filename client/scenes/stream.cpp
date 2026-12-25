@@ -598,7 +598,7 @@ void scenes::stream::on_focused()
 void scenes::stream::on_unfocused()
 {
 	marking.reset();
-	tool.reset();
+	close_tool();
 	cancel_scan();
 	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
@@ -1047,7 +1047,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	// Allow the headset to time warp if we are redisplaying a frame
 	if ((not application::get_hmd_traits().discard_frame) or
 	    std::ranges::any_of(current_blit_handles, [](const auto & h) { return h and h->feedback.times_displayed < 2; }) or
-	    is_gui_interactable() or scan)
+	    is_gui_interactable() or scan or tool)
 	{
 		assert(swapchain);
 
@@ -1098,16 +1098,18 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		                      box,
 		                      image_index);
 
-		if (scan and not scan->find)
+		const bool show_room = tool and tool->what == room_tool::kind::room;
+		if (show_room or (scan and not scan->find))
 		{
+			bool & painting = show_room ? tool->painting : scan->painting;
 			if (not paint)
 				paint.emplace(device, swapchain.images(), vk::Extent2D{(uint32_t)swapchain.width(), (uint32_t)swapchain.height()}, swapchain.format());
-			if (not scan->painting)
+			if (not painting)
 			{
-				scan->painting = true;
+				painting = true;
 				paint->start();
 			}
-			paint->draw(command_buffer, image_index, pose, fov, extents);
+			paint->draw(command_buffer, image_index, pose, fov, extents, show_room ? tool->moved : scan_paint::offset{});
 		}
 		else if (paint)
 			paint->stop();
@@ -1333,6 +1335,13 @@ static int64_t boot_clock_offset()
 	return (boot.tv_sec - mono.tv_sec) * 1'000'000'000ll + boot.tv_nsec - mono.tv_nsec;
 }
 
+void scenes::stream::close_tool()
+{
+	if (tool and tool->what == room_tool::kind::room)
+		spdlog::info("scanview stop");
+	tool.reset();
+}
+
 void scenes::stream::cancel_scan()
 {
 	if (scan)
@@ -1453,7 +1462,7 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	else if (tool)
 	{
 		box = tool->box;
-		mode = tool->points ? ::passthrough_box::mode::marking : ::passthrough_box::mode::outline;
+		mode = tool->what == room_tool::kind::box ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
 	}
 	else if (marking)
 	{
@@ -1507,6 +1516,16 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 			res[i] = ::passthrough_box::scan_uniform(scan->frame);
 		}
 		return res;
+	}
+
+	// The dots need a picture that follows the head. The stream is not visible then
+	if (tool and tool->what == room_tool::kind::room)
+	{
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			pose[i] = views[i].pose;
+			fov[i] = views[i].fov;
+		}
 	}
 
 	for (size_t i = 0; i < view_count; ++i)

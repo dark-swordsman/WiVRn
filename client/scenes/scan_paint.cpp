@@ -241,7 +241,7 @@ void scan_paint::receive()
 	}
 }
 
-void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size)
+void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved)
 {
 	{
 		// An earlier frame may still be reading the buffer: at worst it sees a new quality early
@@ -266,8 +266,10 @@ void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const
 	for (uint32_t view = 0; view < view_count; ++view)
 	{
 		const auto & q = pose[view].orientation;
-		const glm::mat3 to_world = glm::mat3_cast(glm::quat(q.w, q.x, q.y, q.z));
-		const glm::vec3 eye{pose[view].position.x, pose[view].position.y, pose[view].position.z};
+		// Moving the paint is the same as moving the eye the other way
+		const glm::mat3 back = glm::transpose(glm::mat3_cast(glm::angleAxis(moved.yaw, glm::vec3{0, 1, 0})));
+		const glm::mat3 to_world = back * glm::mat3_cast(glm::quat(q.w, q.x, q.y, q.z));
+		const glm::vec3 eye = back * (glm::vec3{pose[view].position.x, pose[view].position.y, pose[view].position.z} - moved.shift);
 		const auto row = [&](int i) { return glm::vec4(to_world[i], -glm::dot(to_world[i], eye)); };
 		const float l = std::tan(fov[view].angleLeft), r = std::tan(fov[view].angleRight), u = std::tan(fov[view].angleUp), d = std::tan(fov[view].angleDown);
 		const push_constants pc{

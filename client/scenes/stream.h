@@ -236,7 +236,15 @@ private:
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings
 	struct room_tool
 	{
-		bool points = false; // true: touch check points, false: move the box
+		enum class kind
+		{
+			box, // move the box
+			points, // touch check points
+			room, // show the saved room, and move it together with the box
+		};
+		kind what = kind::box;
+		bool painting = false;
+		scan_paint::offset moved; // kind::room
 		int point = 1;
 		float scroll = 0;
 		::passthrough_box box;
@@ -245,6 +253,7 @@ private:
 		std::optional<std::pair<glm::vec3, glm::quat>> grab; // last controller position while A is held
 	};
 	std::optional<room_tool> tool;
+	void close_tool();
 	void gui_room_tool(XrTime predicted_display_time, float predicted_display_period);
 	void log_box() const;
 	void check_found_room();

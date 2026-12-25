@@ -18,14 +18,15 @@
 
 #pragma once
 
-// Paint on the surfaces that a room scan has already measured. The PC works out the surfaces and sends them over
-// a socket (adb reverse), this draws them as small squares fixed in the room.
+// Paint on the surfaces that a room scan has already measured, and dots that show the saved room. The PC works them out
+// and sends them over a socket (adb reverse), this draws them as small squares fixed in the room.
 
 #include "vk/allocation.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -44,7 +45,8 @@ public:
 	// 6 cm squares: enough for more than 600 square metres of surface
 	static constexpr size_t max_cells = 200'000;
 
-	// Position in the room in steps of 6 cm, in stage space. quality: 0 barely measured, 3 well measured.
+	// Position in the room in cm, in stage space. quality: 0 barely measured to 3 well measured for 6 cm paint,
+	// 4 a detail and 5 a surface of the saved room, as dots.
 	// A cell that is sent again replaces the earlier one
 	struct cell
 	{
@@ -84,6 +86,13 @@ public:
 	void start();
 	void stop();
 
+	// Moves everything that is drawn: first turned around the vertical axis, then shifted
+	struct offset
+	{
+		float yaw = 0;
+		glm::vec3 shift{0};
+	};
+
 	// Must be recorded after the picture has been drawn to the image
-	void draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size);
+	void draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved);
 };
