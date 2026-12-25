@@ -48,3 +48,7 @@ Now: `26.11-piano9`, WiVRn's version and our build number. Proposal: our own ver
 - The label shows which server version fits.
 - Android only compares `versionCode`, a whole number that must always go up. Keep it a plain counter (`PIANO_REV`), separate from both.
 - Check first how the WiVRn server uses the version text when the headset connects.
+
+## License
+
+This fork, including the files we added, is GPL 3 or later like WiVRn. Our separate PC tools (room-scan) are MIT. Keep code that other projects should reuse out of the fork, and never copy WiVRn code into the MIT tools.
