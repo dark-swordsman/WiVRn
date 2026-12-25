@@ -957,10 +957,21 @@ void settings_debug(const settings_context & ctx)
 	        .label = "Frames per second",
 	        .description = "How many frames the scan uses. More frames take longer to process.",
 	        .ui = ui_kind::segmented,
-	        .get_int = [&config] { return std::clamp(int(config.scan_fps) / 5 - 1, 0, 5); },
-	        .set_int = [&config](int v) { config.scan_fps = (v + 1) * 5; config.save(); },
-	        .options = [] { return std::vector<std::string>{"5", "10", "15", "20", "25", "30"}; },
+	        .get_int = [&config] { return std::clamp(int(config.scan_fps) / 5 - 1, 0, 6); },
+	        .set_int = [&config](int v) { config.scan_fps = v == 6 ? 60 : (v + 1) * 5; config.save(); },
+	        .options = [] { return std::vector<std::string>{"5", "10", "15", "20", "25", "30", "All"}; },
 	        .default_int = int(ctx.default_config.scan_fps) / 5 - 1,
+	});
+
+	list.push_back({
+	        .id = "##scan_scale",
+	        .label = "Resolution",
+	        .description = "Size of the pictures the scan uses, per side. Smaller is faster, larger is more precise.",
+	        .ui = ui_kind::segmented,
+	        .get_int = [&config] { return std::clamp(int(config.scan_scale) / 2 - 1, 0, 3); },
+	        .set_int = [&config](int v) { config.scan_scale = (v + 1) * 2; config.save(); },
+	        .options = [] { return std::vector<std::string>{"1/2", "1/4", "1/6", "1/8"}; },
+	        .default_int = int(ctx.default_config.scan_scale) / 2 - 1,
 	});
 
 	ui::page_header("Debug", "Tools for testing. Move slowly while recording, sideways as well as turning.");

@@ -1339,7 +1339,7 @@ bool scenes::stream::update_scan(XrTime now)
 		if (b.valid())
 			spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, config.scan_fps);
+		spdlog::info("scanrec start {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, config.scan_fps, config.scan_scale);
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;

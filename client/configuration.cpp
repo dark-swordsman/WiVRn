@@ -357,6 +357,7 @@ const std::vector<config_field> & configuration::config_fields()
 	        box_field("box_sides", [](passthrough_box & b) -> float & { return b.sides; }),
 	        scalar("scan_seconds", &configuration::scan_seconds),
 	        scalar("scan_fps", &configuration::scan_fps),
+	        scalar("scan_scale", &configuration::scan_scale),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),
 	        scalar("forward_mouse", &configuration::forward_mouse),
 	        scalar("forward_gamepad", &configuration::forward_gamepad),

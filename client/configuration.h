@@ -90,6 +90,8 @@ public:
 	uint32_t scan_seconds = 20;
 	// frames per second used for the scan
 	uint32_t scan_fps = 10;
+	// the pictures are shrunk this many times per side
+	uint32_t scan_scale = 4;
 
 	// Input forwarding, per device. Off by default; only effective if the server permits it.
 	bool forward_keyboard = false;
