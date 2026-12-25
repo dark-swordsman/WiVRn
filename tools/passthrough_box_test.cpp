@@ -44,6 +44,13 @@ int main()
 		CHECK(std::abs(std::remainder(box.yaw - yaw, 2 * M_PI)) < 1e-3);
 		CHECK(std::abs(std::remainder(box.yaw - swapped.yaw, 2 * M_PI)) < 1e-3);
 
+		// No depth yet, as when marking the second corner: hand jitter must not flip the box
+		const glm::vec3 jitter{rnd(-1e-5, 1e-5), rnd(-1e-5, 1e-5), rnd(-1e-5, 1e-5)};
+		const auto flat = passthrough_box::from_points(left, right, right, margins);
+		const auto flat2 = passthrough_box::from_points(left, right + jitter, right + jitter, margins);
+		CHECK(std::abs(std::remainder(flat.yaw - yaw, 2 * M_PI)) < 1e-3);
+		CHECK(std::abs(std::remainder(flat2.yaw - yaw, 2 * M_PI)) < 1e-3);
+
 		// Independent description of the box, in piano axes
 		const glm::vec3 lo{-w / 2 - margins.sides, -margins.below, -d}, hi{w / 2 + margins.sides, margins.above, margins.front};
 

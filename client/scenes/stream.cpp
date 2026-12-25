@@ -1317,12 +1317,14 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	if (marking)
 	{
 		box = marking->box;
-		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::cutout : ::passthrough_box::mode::marking;
+		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
 	}
 	else if (config.box_enabled and config.box.valid())
 	{
 		box = config.box;
-		mode = ::passthrough_box::mode::cutout;
+		// Draw the edges while the sliders are on screen
+		const bool adjusting = gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box;
+		mode = adjusting ? ::passthrough_box::mode::outline : ::passthrough_box::mode::cutout;
 	}
 
 	if (mode == ::passthrough_box::mode::off or system.passthrough_supported() == xr::passthrough_type::none)

@@ -26,8 +26,8 @@ layout(push_constant) uniform pc
 	vec4 bias;
 
 	// passthrough box, see passthrough_box.h
-	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking
-	vec4 box_dy;
+	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking, 3 cut out with outline
+	vec4 box_dy; // w of these three: half size of the box in metres
 	vec4 box_d0;
 	vec4 box_eye;
 };
@@ -78,8 +78,18 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 	        x.a);
 }
 
-// How much of the pixel is inside the passthrough box
-float box_coverage()
+// How close a point on the surface of the box is to one of its edges: 1 on the edge
+float box_edge(vec3 p)
+{
+	vec3 d = abs(1.0 - abs(p)) * vec3(box_dy.w, box_d0.w, box_eye.w);
+	// One distance is 0 because the point is on a face, the middle one is the distance to the nearest edge
+	float dist = max(min(d.x, d.y), min(max(d.x, d.y), d.z));
+	float aa = max(fwidth(dist), 1e-5);
+	return 1.0 - smoothstep(0.004, 0.004 + 1.5 * aa, dist);
+}
+
+// x: how much of the pixel is inside the passthrough box, y: how much of it is on the outline
+vec2 box_coverage()
 {
 	// Intersect the ray with the [-1, 1] cube
 	vec3 dir = box_dx.xyz * inPosition.x + box_dy.xyz * inPosition.y + box_d0.xyz;
@@ -95,7 +105,12 @@ float box_coverage()
 	// Negative outside of the outline: use it to get a soft edge, a few pixels wide
 	float inside = t_far - t_near;
 	float edge = clamp(inside / max(fwidth(inside) * 4.0, 1e-6), 0.0, 1.0);
-	return t_far > 0.0 ? edge : 0.0;
+	float coverage = t_far > 0.0 ? edge : 0.0;
+
+	// The edges on the far side are dimmer
+	float front = box_edge(box_eye.xyz + dir * t_near) * (t_near > 0.0 ? 1.0 : 0.0);
+	float back = box_edge(box_eye.xyz + dir * t_far) * 0.4;
+	return vec2(coverage, coverage * max(front, back));
 }
 
 void main()
@@ -137,11 +152,15 @@ void main()
 		if (alpha == 0)
 			outColor.a = 1.0;
 
-		float coverage = box_coverage();
-		if (box_dx.w > 1.5)
-			outColor = vec4(0.05, 0.8, 0.3, 1.0) * 0.5 * coverage;
+		const vec4 highlight = vec4(0.05, 0.8, 0.3, 1.0);
+		vec2 coverage = box_coverage();
+		if (box_dx.w > 1.5 && box_dx.w < 2.5)
+			outColor = highlight * 0.5 * coverage.x;
 		else
-			outColor *= 1.0 - coverage;
+			outColor *= 1.0 - coverage.x;
+
+		if (box_dx.w > 2.5)
+			outColor = mix(outColor, highlight, coverage.y);
 	}
 }
 

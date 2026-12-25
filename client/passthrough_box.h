@@ -70,13 +70,14 @@ struct passthrough_box
 		glm::vec3 x = edge / box.width;
 		glm::vec3 z{-x.z, 0, x.x}; // cross(x, up)
 		float d = -glm::dot(back - box.origin, z);
-		if (d < 0)
+		// With no depth yet the sign is only rounding noise: ignore it or the box flips every frame
+		if (d < -1e-3f)
 		{
 			// the corners were given right to left
 			x = -x;
 			d = -d;
 		}
-		box.depth = d;
+		box.depth = std::max(d, 0.f);
 		// rotation around y maps (1, 0, 0) to (cos, 0, -sin)
 		box.yaw = std::atan2(-x.z, x.x);
 		return box;
@@ -109,6 +110,7 @@ struct passthrough_box
 		off = 0,
 		cutout = 1, // passthrough inside the box, stream outside
 		marking = 2, // passthrough everywhere, the box is a translucent highlight
+		outline = 3, // cutout, with the edges of the box drawn on top
 	};
 
 	// Shader parameters, for one eye. The box is scaled to a [-1, 1] cube.
@@ -116,7 +118,7 @@ struct passthrough_box
 	struct uniform
 	{
 		glm::vec4 dx{0}; // w: mode
-		glm::vec4 dy{0};
+		glm::vec4 dy{0}; // w of these three: half size of the box in metres
 		glm::vec4 d0{0};
 		glm::vec4 eye{0};
 	};
@@ -142,9 +144,9 @@ struct passthrough_box
 
 		return {
 		        .dx = {dx, float(m)},
-		        .dy = {dy, 0},
-		        .d0 = {d0, 0},
-		        .eye = {eye, 0},
+		        .dy = {dy, v.half.x},
+		        .d0 = {d0, v.half.y},
+		        .eye = {eye, v.half.z},
 		};
 	}
 };
