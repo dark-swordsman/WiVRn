@@ -952,6 +952,17 @@ void settings_debug(const settings_context & ctx)
 	        .default_int = int(ctx.default_config.scan_seconds),
 	});
 
+	list.push_back({
+	        .id = "##scan_fps",
+	        .label = "Frames per second",
+	        .description = "How many frames the scan uses. More frames take longer to process.",
+	        .ui = ui_kind::segmented,
+	        .get_int = [&config] { return std::clamp(int(config.scan_fps) / 5 - 1, 0, 5); },
+	        .set_int = [&config](int v) { config.scan_fps = (v + 1) * 5; config.save(); },
+	        .options = [] { return std::vector<std::string>{"5", "10", "15", "20", "25", "30"}; },
+	        .default_int = int(ctx.default_config.scan_fps) / 5 - 1,
+	});
+
 	ui::page_header("Debug", "Tools for testing. Move slowly while recording, sideways as well as turning.");
 	render_settings(ctx, "##debug", list);
 }
