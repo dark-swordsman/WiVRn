@@ -35,8 +35,16 @@ The app and `~/Projects/room-scan/recorder.py` talk over adb:
 
 1. `git fetch origin --tags`, then `git switch -c piano-box-<version> piano-box` and `git merge v<version>`. The old branch stays as a way back.
 2. Fix conflicts with the table above. `git diff v<version> -- client` should then show only our changes.
-3. Test the geometry: `g++ -std=c++20 -Iclient tools/passthrough_box_test.cpp -o /tmp/box-test && /tmp/box-test`.
+3. Test the geometry: `g++ -O2 -std=c++20 -Iclient tools/passthrough_box_test.cpp -o /tmp/box-test && /tmp/box-test`.
 4. Raise `PIANO_REV` and set the version in `build-piano.sh` (`wivrn_version`), build, close VR, run `./install-piano.sh`.
 5. On the headset: the box shows the piano and stays still, marking works, Debug > Record gives a scan.
 
 The server on the PC should be the same WiVRn version as the app. Keep `ks.keystore` and `gradle.properties` (the signing key) private and backed up: without them an update can't replace the installed app. Pushing to `origin` is switched off on purpose.
+
+## Version numbers (to decide before publishing)
+
+Now: `26.11-piano9`, WiVRn's version and our build number. Proposal: our own version first, with the WiVRn version as an attached label, such as `1.2.0+wivrn26.11`.
+- Our number says what changed for users of the fork. Moving to a new WiVRn raises our middle number, even without new features, because the app behaves differently.
+- The label shows which server version fits.
+- Android only compares `versionCode`, a whole number that must always go up. Keep it a plain counter (`PIANO_REV`), separate from both.
+- Check first how the WiVRn server uses the version text when the headset connects.
