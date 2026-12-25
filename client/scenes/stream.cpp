@@ -41,6 +41,7 @@
 #include "utils/ranges.h"
 #include "wivrn_packets.h"
 #include <algorithm>
+#include <ctime>
 #include <cmath>
 #include <mutex>
 #include <ranges>
@@ -1334,6 +1335,26 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	const XrViewStateFlags required = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
 	if ((flags & required) != required or views.size() < view_count)
 		return res;
+
+	if (marking)
+	{
+		// Head tracking for room scans: scripts match it to a screen recording through the boot clock
+		timespec mono{}, boot{};
+		clock_gettime(CLOCK_MONOTONIC, &mono);
+		clock_gettime(CLOCK_BOOTTIME, &boot);
+		const int64_t boot_offset = (boot.tv_sec - mono.tv_sec) * 1'000'000'000ll + boot.tv_nsec - mono.tv_nsec;
+		const auto & l = views[0].pose;
+		const auto & r = views[1].pose;
+		const bool tracked = flags & XR_VIEW_STATE_POSITION_TRACKED_BIT;
+		spdlog::info("scanpose {} {} {} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f}",
+		             display_time,
+		             boot_offset,
+		             int(tracked),
+		             l.position.x, l.position.y, l.position.z,
+		             l.orientation.x, l.orientation.y, l.orientation.z, l.orientation.w,
+		             r.position.x, r.position.y, r.position.z,
+		             r.orientation.x, r.orientation.y, r.orientation.z, r.orientation.w);
+	}
 
 	for (size_t i = 0; i < view_count; ++i)
 	{
