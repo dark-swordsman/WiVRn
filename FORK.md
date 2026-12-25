@@ -8,15 +8,16 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 |---|---|
 | `client/passthrough_box.h` | Box geometry and shader values. Plain maths |
 | `tools/passthrough_box_test.cpp` | Test for it |
+| `client/scenes/scan_paint.*`, `client/shaders/scan_paint.glsl` | Paint on measured surfaces: receives and draws it |
 | `build-piano.sh`, `install-piano.sh` | Build and install the app |
 
 ## Changes in WiVRn's files
 
 | File | What we added | Check after an update |
 |---|---|---|
-| `client/shaders/reprojection.glsl` | `box_*` values, `box_edge()`, `box_coverage()`, `scan_light()`, the cut-out at the end of `main()` | The push constants are full (128 bytes). If WiVRn adds any, ours must move to a uniform buffer |
+| `client/shaders/reprojection.glsl` | `box_*` values, `box_edge()`, `box_coverage()`, `scan_strip()`, the cut-out at the end of `main()` | The push constants are full (128 bytes). If WiVRn adds any, ours must move to a uniform buffer |
 | `client/scenes/stream_defoveator.*` | Passes the box values to the shader | Order of the push constant struct must match the shader |
-| `client/scenes/stream.cpp`, `stream.h` | `get_box_uniforms()`, passthrough switched on for the box, corner marking, room scans (`update_scan`, `update_scan_cover`, `check_found_room`). While scanning, `get_box_uniforms()` replaces the stream's head position with the current one, so the picture follows the head | `render()`: where passthrough is enabled and the layers are added |
+| `client/scenes/stream.cpp`, `stream.h` | `get_box_uniforms()`, passthrough switched on for the box, corner marking, room scans (`update_scan`, `check_found_room`). While scanning, `get_box_uniforms()` replaces the stream's head position and field of view with the current ones, so the picture follows the head | `render()`: where passthrough is enabled and the layers are added |
 | `client/scenes/stream_gui.cpp` | Marking steps, countdown, `gui_room_tool()` (check points, fine-tuning), "Piano box" and "Debug" menu entries | We borrow `stream_tab::foveation_settings` for marking and recording, because the tab list is shared with the server |
 | `client/scenes/gui_settings.*` | `settings_passthrough_box()`, `settings_debug()` and their hooks | The `setting` struct and `render_settings()` |
 | `client/configuration.*` | `box_*` and `scan_*` settings | The list of saved fields |
@@ -26,8 +27,9 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 
 The app and `~/Projects/room-scan/recorder.py` talk over adb:
 - App to PC, in the log: `scanrec start <seconds> <begin ns> <end ns> <fps> <scale> <scan|find>`, `scanrec stop [ns]`, `scanrec cancel`, `scanfov <left> <right> <up> <down>`, `scanpose ...` (17 values per frame, then the frame number), `scanpoint <n> <x> <y> <z>`, `scanadjust <old x y z yaw> <new x y z yaw>`, `scanbox ...`, `scanroom save`.
-- PC to app, system properties: `debug.roomscan` = `<unix time> <status text>`, `debug.roomscan.box` = `<begin ns / 1000000> <x> <y> <z> <yaw> <width> <depth>`, `debug.roomscan.live` = `<begin ns / 1000000> <30 hex digits>` (120 directions, 1 = done).
-- In the picture, while scanning: a strip of 20 blue cells with the frame number, and blue light on directions that are not done. The scanner reads only red. Layout: `scan_light()` in the shader, `scan_code()` in `passthrough_box.h`, `code()` in `live.py`; change all three together.
+- PC to app, system properties: `debug.roomscan` = `<unix time> <status text>`, `debug.roomscan.box` = `<begin ns / 1000000> <x> <y> <z> <yaw> <width> <depth>`.
+- Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in steps of 6 cm and the quality 0 to 3, as 16 bit numbers.
+- In the picture, while scanning: a black strip with 20 blue cells holding the frame number. Paint is pure blue, and the scanner reads only red. Strip layout: `scan_strip()` in the shader, `scan_code()` in `passthrough_box.h`, `code()` in `live.py`; change all three together.
 
 ## Moving to a new WiVRn version
 

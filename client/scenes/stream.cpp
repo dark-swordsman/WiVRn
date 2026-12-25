@@ -1098,6 +1098,20 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		                      box,
 		                      image_index);
 
+		if (scan and not scan->find)
+		{
+			if (not paint)
+				paint.emplace(device, swapchain.images(), vk::Extent2D{(uint32_t)swapchain.width(), (uint32_t)swapchain.height()}, swapchain.format());
+			if (not scan->painting)
+			{
+				scan->painting = true;
+				paint->start();
+			}
+			paint->draw(command_buffer, image_index, pose, fov, extents);
+		}
+		else if (paint)
+			paint->stop();
+
 #if WIVRN_USE_V4L2
 		// the blit handles keep CAPTURE buffers alive until this cmd buffer's fence has completed
 		inplace_vector<vk::ImageMemoryBarrier, decoder_count> foreign_release_barriers;
@@ -1333,42 +1347,6 @@ void scenes::stream::log_box() const
 		spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
 }
 
-void scenes::stream::update_scan_cover(glm::quat head, XrTime now)
-{
-	const float dt = scan->last ? std::clamp((now - scan->last) * 1e-9f, 0.f, 0.1f) : 0;
-	scan->last = now;
-	if (scan->begin == 0 or now < scan->begin)
-		return;
-
-#ifdef __ANDROID__
-	// "<number> <30 hex digits>": the PC knows better which directions are done
-	if (scan->find)
-	{
-		char value[PROP_VALUE_MAX]{};
-		__system_property_get("debug.roomscan.live", value);
-		long long id = 0;
-		char hex[31]{};
-		if (sscanf(value, "%lld %30[0-9a-f]", &id, hex) == 2 and id == pending_room and strlen(hex) == 30)
-		{
-			for (size_t i = 0; i < scan->done.size(); ++i)
-			{
-				const char c = hex[i / 4];
-				scan->done[i] = ((c <= '9' ? c - '0' : c - 'a' + 10) >> (3 - i % 4)) & 1;
-			}
-			return;
-		}
-	}
-#endif
-
-	const glm::vec3 forward = head * glm::vec3{0, 0, -1};
-	for (size_t i = 0; i < scan->done.size(); ++i)
-	{
-		if (glm::dot(forward, ::passthrough_box::scan_direction(i)) > std::cos(glm::radians(30.f)))
-			scan->looked[i] += dt;
-		scan->done[i] = scan->looked[i] > 0.7f;
-	}
-}
-
 void scenes::stream::check_found_room()
 {
 #ifdef __ANDROID__
@@ -1420,14 +1398,14 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->find ? 20 : config.scan_manual ? 300 : std::clamp<int64_t>(config.scan_seconds, 5, 60);
+		const int64_t seconds = scan->find ? 60 : 3600; // a recording ends when A is pressed
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
 		log_box();
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_fps, scan->find ? 8 : config.scan_scale, scan->find ? "find" : "scan");
+		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
@@ -1461,7 +1439,7 @@ bool scenes::stream::update_scan(XrTime now)
 
 std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
         std::array<XrPosef, view_count> & pose,
-        const std::array<XrFovf, view_count> & fov,
+        std::array<XrFovf, view_count> & fov,
         XrTime display_time)
 {
 	std::array<::passthrough_box::uniform, view_count> res{};
@@ -1509,7 +1487,8 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		if (scan->begin and not scan->fov_logged)
 		{
 			scan->fov_logged = true;
-			spdlog::info("scanfov {:.6f} {:.6f} {:.6f} {:.6f}", fov[0].angleLeft, fov[0].angleRight, fov[0].angleUp, fov[0].angleDown);
+			const auto & f = views[0].fov;
+			spdlog::info("scanfov {:.6f} {:.6f} {:.6f} {:.6f}", f.angleLeft, f.angleRight, f.angleUp, f.angleDown);
 		}
 		++scan->frame;
 		spdlog::info("scanpose {} {} {} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {}",
@@ -1522,19 +1501,11 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		             r.orientation.x, r.orientation.y, r.orientation.z, r.orientation.w,
 		             scan->frame);
 
-		update_scan_cover(glm::quat(l.orientation.w, l.orientation.x, l.orientation.y, l.orientation.z), display_time);
 		for (size_t i = 0; i < view_count; ++i)
 		{
 			pose[i] = views[i].pose;
-			const auto & q = pose[i].orientation;
-			res[i] = ::passthrough_box::scan_uniform(
-			        scan->frame,
-			        scan->done,
-			        glm::quat(q.w, q.x, q.y, q.z),
-			        std::tan(fov[i].angleLeft),
-			        std::tan(fov[i].angleRight),
-			        std::tan(fov[i].angleUp),
-			        std::tan(fov[i].angleDown));
+			fov[i] = views[i].fov;
+			res[i] = ::passthrough_box::scan_uniform(scan->frame);
 		}
 		return res;
 	}
@@ -1622,6 +1593,7 @@ void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint
 	spdlog::info("Initializing reprojector");
 	vk::Extent2D extent = {(uint32_t)swapchain.width(), (uint32_t)swapchain.height()};
 
+	paint.reset();
 	defoveator.emplace(
 	        device,
 	        physical_device,

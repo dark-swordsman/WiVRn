@@ -978,50 +978,27 @@ void settings_debug(const settings_context & ctx)
 	        .disabled_tooltip = "Needs the PC recorder and a marked piano.",
 	});
 	list.push_back({
-	        .id = "##scan_manual",
-	        .label = "Stop by hand",
-	        .description = "Record until you press A, up to 5 minutes. For large rooms.",
-	        .ui = ui_kind::toggle,
-	        .get_bool = [&config] { return config.scan_manual; },
-	        .set_bool = [&config](bool v) { config.scan_manual = v; config.save(); },
-	});
-	list.push_back({
-	        .id = "##scan_seconds",
-	        .label = "Recording length",
-	        .description = "Starts after a 3 second countdown. The controllers buzz at the start and at the end.",
-	        .ui = ui_kind::slider,
-	        .get_int = [&config] { return int(config.scan_seconds); },
-	        .set_int = [&config](int v) { config.scan_seconds = v; config.save(); },
-	        .v_min = 5,
-	        .v_max = 60,
-	        .fmt = "%d s",
-	        .default_int = int(ctx.default_config.scan_seconds),
-	        .enabled = [&config] { return not config.scan_manual; },
-	});
-
-	list.push_back({
-	        .id = "##scan_fps",
+	        .id = "##scan_rate",
 	        .label = "Frames per second",
-	        .description = "How many frames the scan uses. More frames take longer to process.",
+	        .description = "How many pictures a recording measures. The cameras give 30, more than 10 rarely helps.",
 	        .ui = ui_kind::segmented,
-	        .get_int = [&config] { return std::clamp(int(config.scan_fps) / 5 - 1, 0, 6); },
-	        .set_int = [&config](int v) { config.scan_fps = v == 6 ? 60 : (v + 1) * 5; config.save(); },
-	        .options = [] { return std::vector<std::string>{"5", "10", "15", "20", "25", "30", "All"}; },
-	        .default_int = int(ctx.default_config.scan_fps) / 5 - 1,
+	        .get_int = [&config] { return std::clamp(int(config.scan_rate) / 5 - 1, 0, 2); },
+	        .set_int = [&config](int v) { config.scan_rate = (v + 1) * 5; config.save(); },
+	        .options = [] { return std::vector<std::string>{"5", "10", "15"}; },
+	        .default_int = int(ctx.default_config.scan_rate) / 5 - 1,
 	});
-
 	list.push_back({
-	        .id = "##scan_scale",
+	        .id = "##scan_size",
 	        .label = "Resolution",
-	        .description = "Size of the pictures the scan uses, per side. Smaller is faster, larger is more precise.",
+	        .description = "Size of the pictures for the surfaces, per side. 1/4 is sharper, but the paint appears more slowly.",
 	        .ui = ui_kind::segmented,
-	        .get_int = [&config] { return std::clamp(int(config.scan_scale) / 2 - 1, 0, 3); },
-	        .set_int = [&config](int v) { config.scan_scale = (v + 1) * 2; config.save(); },
-	        .options = [] { return std::vector<std::string>{"1/2", "1/4", "1/6", "1/8"}; },
-	        .default_int = int(ctx.default_config.scan_scale) / 2 - 1,
+	        .get_int = [&config] { return config.scan_size <= 4 ? 0 : 1; },
+	        .set_int = [&config](int v) { config.scan_size = v == 0 ? 4 : 8; config.save(); },
+	        .options = [] { return std::vector<std::string>{"1/4", "1/8"}; },
+	        .default_int = 1,
 	});
 
-	ui::page_header("Debug", "Tools for testing. Move slowly while recording, sideways as well as turning.");
+	ui::page_header("Debug", "Tools for testing. Recording: surfaces turn blue as they are measured, brighter is better. It only stops when you press A.");
 	render_settings(ctx, "##debug", list);
 }
 

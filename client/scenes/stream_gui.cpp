@@ -1141,9 +1141,9 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
 				ImGui::Text("Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
-					ImGui::TextUnformatted("Look around until the controllers buzz. Blue areas are not done yet");
-				else if (application::get_config().scan_manual)
-					ImGui::TextUnformatted("Press A to stop");
+					ImGui::TextUnformatted("Look around until the controllers buzz");
+				else
+					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better. Press A when the whole room is done");
 				ImGui::TextUnformatted("Press B to cancel");
 				ImGui::PopFont();
 			}

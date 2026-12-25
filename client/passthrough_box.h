@@ -111,7 +111,7 @@ struct passthrough_box
 		cutout = 1, // passthrough inside the box, stream outside
 		marking = 2, // passthrough everywhere, the box is a translucent highlight
 		outline = 3, // cutout, with the edges of the box drawn on top
-		scan = 4, // passthrough everywhere, with scan progress and a frame number added in pure blue
+		scan = 4, // passthrough everywhere, with a frame number for the scanner
 	};
 
 	// Shader parameters, for one eye. The box is scaled to a [-1, 1] cube.
@@ -124,20 +124,6 @@ struct passthrough_box
 		glm::vec4 eye{0};
 	};
 
-	// Directions around the user that a scan has to cover: fields of 15 x 20 degrees, 5 rows from 60 degrees down to 40 up.
-	// The order of the bits is the same in the shader and in room-scan/live.py
-	static constexpr int scan_columns = 24;
-	static constexpr int scan_rows = 5;
-	using scan_cover = std::array<bool, scan_columns * scan_rows>;
-
-	// Middle of a field, x right, y up, -z forward
-	static glm::vec3 scan_direction(int field)
-	{
-		const float az = glm::radians((field / scan_rows + 0.5f) * 360 / scan_columns - 180);
-		const float el = glm::radians(-60 + 20 * (field % scan_rows + 0.5f));
-		return {std::sin(az) * std::cos(el), std::sin(el), -std::cos(az) * std::cos(el)};
-	}
-
 	// Frame number for the strip of 20 cells: fixed marks at the ends, 12 bits of number, 4 bits of checksum
 	static uint32_t scan_code(uint32_t n)
 	{
@@ -146,19 +132,12 @@ struct passthrough_box
 		return 0b101u << 17 | n << 5 | check << 1 | 1;
 	}
 
-	// Shader parameters for mode::scan. The last component of the first four vectors, and all of eye, are whole numbers
-	static uniform scan_uniform(uint32_t frame, const scan_cover & done, glm::quat orientation, float tan_left, float tan_right, float tan_up, float tan_down)
+	// Shader parameters for mode::scan
+	static uniform scan_uniform(uint32_t frame)
 	{
-		std::array<float, 5> words{}; // 24 bits each, exact in a float
-		for (size_t i = 0; i < done.size(); ++i)
-			if (done[i])
-				words[i / 24] += float(1u << (23 - i % 24));
-		const glm::mat3 rot = glm::mat3_cast(orientation);
 		return {
-		        .dx = {rot * glm::vec3{(tan_right - tan_left) / 2, 0, 0}, float(mode::scan)},
-		        .dy = {rot * glm::vec3{0, (tan_down - tan_up) / 2, 0}, float(scan_code(frame))},
-		        .d0 = {rot * glm::vec3{(tan_right + tan_left) / 2, (tan_up + tan_down) / 2, -1}, words[0]},
-		        .eye = {words[1], words[2], words[3], words[4]},
+		        .dx = {0, 0, 0, float(mode::scan)},
+		        .dy = {0, 0, 0, float(scan_code(frame))}, // exact in a float
 		};
 	}
 

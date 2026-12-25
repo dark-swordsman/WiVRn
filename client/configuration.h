@@ -86,14 +86,10 @@ public:
 	// passthrough box, the geometry is in stage space
 	bool box_enabled = false;
 	passthrough_box box;
-	// length of a room scan recording
-	uint32_t scan_seconds = 20;
-	// record until A is pressed
-	bool scan_manual = false;
 	// frames per second used for the scan
-	uint32_t scan_fps = 10;
+	uint32_t scan_rate = 10;
 	// the pictures are shrunk this many times per side
-	uint32_t scan_scale = 4;
+	uint32_t scan_size = 8;
 
 	// Input forwarding, per device. Off by default; only effective if the server permits it.
 	bool forward_keyboard = false;

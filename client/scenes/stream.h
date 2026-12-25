@@ -28,6 +28,7 @@
 #include "render/imgui_impl.h"
 #include "scene.h"
 #include "scenes/input_profile.h"
+#include "scan_paint.h"
 #include "stream_defoveator.h"
 #include "utils/thread_safe.h"
 #include "wifi_lock.h"
@@ -224,15 +225,13 @@ private:
 		bool ok_held = true;
 		bool find = false; // short recording, to find the saved room
 		bool fov_logged = false;
+		bool painting = false;
 		uint32_t frame = 0; // drawn in the picture, so the PC knows which head position belongs to it
-		XrTime last = 0;
-		std::array<float, ::passthrough_box::scan_columns * ::passthrough_box::scan_rows> looked{}; // seconds
-		::passthrough_box::scan_cover done{};
 	};
 	std::optional<scan_recording> scan;
+	std::optional<scan_paint> paint;
 	// Identifies the last "Find my room": the PC answers with this number and the position of the box
 	int64_t pending_room = 0;
-	void update_scan_cover(glm::quat head, XrTime now);
 
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings
 	struct room_tool
@@ -255,7 +254,7 @@ private:
 
 	std::array<::passthrough_box::uniform, view_count> get_box_uniforms(
 	        std::array<XrPosef, view_count> & pose, // changed while scanning: the picture then follows the head
-	        const std::array<XrFovf, view_count> & fov,
+	        std::array<XrFovf, view_count> & fov,
 	        XrTime display_time);
 	void gui_box_marking(XrTime predicted_display_time, float predicted_display_period);
 
