@@ -594,6 +594,7 @@ void scenes::stream::on_focused()
 void scenes::stream::on_unfocused()
 {
 	marking.reset();
+	cancel_scan();
 	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
 	world.clear();
@@ -1305,6 +1306,67 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	query_pool_filled = true;
 }
 
+static int64_t boot_clock_offset()
+{
+	timespec mono{}, boot{};
+	clock_gettime(CLOCK_MONOTONIC, &mono);
+	clock_gettime(CLOCK_BOOTTIME, &boot);
+	return (boot.tv_sec - mono.tv_sec) * 1'000'000'000ll + boot.tv_nsec - mono.tv_nsec;
+}
+
+void scenes::stream::cancel_scan()
+{
+	if (scan)
+		spdlog::info("scanrec cancel");
+	scan.reset();
+}
+
+bool scenes::stream::update_scan(XrTime now)
+{
+	const auto buzz = [this](float strength) {
+		application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, strength);
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, strength);
+	};
+
+	const auto & config = application::get_config();
+	if (scan->begin == 0)
+	{
+		const int64_t seconds = std::clamp<int64_t>(config.scan_seconds, 5, 60);
+		scan->begin = now + 3'000'000'000;
+		scan->end = scan->begin + seconds * 1'000'000'000;
+		const int64_t offset = boot_clock_offset();
+		const auto & b = config.box;
+		if (b.valid())
+			spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+		// Times are on the boot clock, like the frame times of the screen recording
+		spdlog::info("scanrec start {} {} {}", seconds, scan->begin + offset, scan->end + offset);
+	}
+
+	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	if (cancel_state and not scan->cancel_held)
+	{
+		cancel_scan();
+		next_gui_status = stream_tab::settings;
+		return false;
+	}
+	scan->cancel_held = cancel_state;
+
+	if (now >= scan->end)
+	{
+		spdlog::info("scanrec stop");
+		scan.reset();
+		buzz(1);
+		next_gui_status = stream_tab::settings;
+		return false;
+	}
+	if (now >= scan->begin and not scan->started)
+	{
+		scan->started = true;
+		buzz(0.7);
+	}
+	return now < scan->begin;
+}
+
 std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
         const std::array<XrPosef, view_count> & pose,
         const std::array<XrFovf, view_count> & fov,
@@ -1315,7 +1377,13 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	const auto & config = application::get_config();
 	auto mode = ::passthrough_box::mode::off;
 	::passthrough_box box;
-	if (marking)
+	if (scan)
+	{
+		// Passthrough everywhere: the box is tiny and far below the floor
+		box = ::passthrough_box::from_points({0, -50, 0}, {0.1, -50, 0}, {0, -50, -0.1}, {});
+		mode = ::passthrough_box::mode::marking;
+	}
+	else if (marking)
 	{
 		box = marking->box;
 		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
@@ -1336,13 +1404,10 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	if ((flags & required) != required or views.size() < view_count)
 		return res;
 
-	if (marking)
+	if (scan)
 	{
 		// Head tracking for room scans: scripts match it to a screen recording through the boot clock
-		timespec mono{}, boot{};
-		clock_gettime(CLOCK_MONOTONIC, &mono);
-		clock_gettime(CLOCK_BOOTTIME, &boot);
-		const int64_t boot_offset = (boot.tv_sec - mono.tv_sec) * 1'000'000'000ll + boot.tv_nsec - mono.tv_nsec;
+		const int64_t boot_offset = boot_clock_offset();
 		const auto & l = views[0].pose;
 		const auto & r = views[1].pose;
 		const bool tracked = flags & XR_VIEW_STATE_POSITION_TRACKED_BIT;

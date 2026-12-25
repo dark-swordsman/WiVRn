@@ -50,6 +50,10 @@
 #include <tuple>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
+
 namespace ui = wivrn::ui;
 
 namespace
@@ -903,6 +907,53 @@ void settings_passthrough_box(const settings_context & ctx)
 
 	ui::page_header(_("Piano box"), _("See your real piano while in VR."));
 	render_settings(ctx, "##passthrough_box", list);
+}
+
+// The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds
+static std::optional<std::string> pc_recorder_status()
+{
+#ifdef __ANDROID__
+	char value[PROP_VALUE_MAX]{};
+	__system_property_get("debug.roomscan", value);
+	char * text = nullptr;
+	const long long when = strtoll(value, &text, 10);
+	if (text != value and *text == ' ' and std::abs((long long)time(nullptr) - when) < 20)
+		return text + 1;
+#endif
+	return std::nullopt;
+}
+
+void settings_debug(const settings_context & ctx)
+{
+	auto & config = ctx.config;
+	std::vector<setting> list;
+	const auto status = pc_recorder_status();
+
+	list.push_back({
+	        .id = "##scan_record",
+	        .label = "Record a room scan",
+	        .description = "PC recorder: " + status.value_or("not running"),
+	        .ui = ui_kind::button,
+	        .button_label = "Record",
+	        .on_click = ctx.start_scan_recording,
+	        .enabled = [&status] { return status.has_value(); },
+	        .disabled_tooltip = "Start it on the PC: systemctl --user start room-scan-recorder",
+	});
+	list.push_back({
+	        .id = "##scan_seconds",
+	        .label = "Recording length",
+	        .description = "Starts after a 3 second countdown. The controllers buzz at the start and at the end.",
+	        .ui = ui_kind::slider,
+	        .get_int = [&config] { return int(config.scan_seconds); },
+	        .set_int = [&config](int v) { config.scan_seconds = v; config.save(); },
+	        .v_min = 5,
+	        .v_max = 60,
+	        .fmt = "%d s",
+	        .default_int = int(ctx.default_config.scan_seconds),
+	});
+
+	ui::page_header("Debug", "Tools for testing. Move slowly while recording, sideways as well as turning.");
+	render_settings(ctx, "##debug", list);
 }
 
 void settings_theme(const settings_context & ctx)

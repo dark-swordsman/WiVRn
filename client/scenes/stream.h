@@ -189,6 +189,7 @@ private:
 		theme,
 		system,
 		passthrough_box,
+		debug,
 	};
 	settings_page current_settings_page = settings_page::video;
 
@@ -211,6 +212,21 @@ private:
 		bool cancel_held = true;
 	};
 	std::optional<box_marking> marking;
+
+	// Recording of passthrough and head tracking for a room scan. Also uses stream_tab::foveation_settings.
+	// The PC follows the "scanrec" lines in the log and records the screen
+	struct scan_recording
+	{
+		XrTime begin = 0; // set on the first frame, after the countdown
+		XrTime end = 0;
+		bool started = false;
+		bool cancel_held = true;
+	};
+	std::optional<scan_recording> scan;
+	void cancel_scan();
+	// Returns false when nothing must be drawn, to keep the picture clean
+	bool update_scan(XrTime predicted_display_time);
+
 	std::array<::passthrough_box::uniform, view_count> get_box_uniforms(
 	        const std::array<XrPosef, view_count> & pose,
 	        const std::array<XrFovf, view_count> & fov,

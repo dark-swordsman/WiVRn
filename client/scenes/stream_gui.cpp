@@ -421,6 +421,9 @@ void scenes::stream::gui_settings(float)
 	        .enter_box_marking = [this] {
 		        marking = box_marking{.box = application::get_config().box};
 		        next_gui_status = stream_tab::foveation_settings; },
+	        .start_scan_recording = [this] {
+		        scan.emplace();
+		        next_gui_status = stream_tab::foveation_settings; },
 	};
 
 	switch (current_settings_page)
@@ -452,6 +455,9 @@ void scenes::stream::gui_settings(float)
 			break;
 		case settings_page::passthrough_box:
 			wivrn::gui::settings_passthrough_box(ctx);
+			break;
+		case settings_page::debug:
+			wivrn::gui::settings_debug(ctx);
 			break;
 	}
 }
@@ -769,6 +775,11 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			marking.reset();
 			stored_gui_status = stream_tab::settings;
 		}
+		if (scan and gui_status != stream_tab::foveation_settings)
+		{
+			cancel_scan();
+			stored_gui_status = stream_tab::settings;
+		}
 		gui_status_last_change = predicted_display_time;
 
 		// Override session state if the GUI is interactable
@@ -839,6 +850,9 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		}
 	}
 
+	if (scan and not update_scan(predicted_display_time))
+		return;
+
 	// Lock the GUI position to the head, do it before displaying the GUI to avoid being off by one frame when gui_status changes
 	std::optional<std::pair<glm::vec3, glm::quat>> head_position = application::locate_controller(application::space(xr::spaces::view), world_space, predicted_display_time);
 	if (head_position)
@@ -847,7 +861,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		switch (gui_status)
 		{
 			case stream_tab::foveation_settings: {
-				if (marking)
+				if (marking or scan)
 				{
 					// Above the line of sight, to leave the view of the piano clear
 					imgui_ctx->layers()[0].orientation = head_position->second;
@@ -1020,7 +1034,14 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			break;
 
 		case stream_tab::foveation_settings:
-			if (marking)
+			if (scan)
+			{
+				ImGui::PushFont(nullptr, constants::gui::font_size_large);
+				ImGui::Text("Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
+				ImGui::TextUnformatted("Press B to cancel");
+				ImGui::PopFont();
+			}
+			else if (marking)
 				gui_box_marking(predicted_display_time, predicted_display_period * 1.e-9f);
 			else
 				gui_foveation_settings(predicted_display_period * 1.e-9f);
@@ -1166,7 +1187,10 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			settings_item(ICON_FA_GEARS, _cS("tab label", "System"), settings_page::system);
 			settings_item(ICON_FA_PALETTE, _cS("tab label", "Theme"), settings_page::theme);
 			if (system.passthrough_supported() != xr::passthrough_type::none)
+			{
 				settings_item(ICON_FA_CUBE, _("Piano box"), settings_page::passthrough_box);
+				settings_item(ICON_FA_BUG, "Debug", settings_page::debug);
+			}
 
 			// pinned to the bottom
 			wivrn::ui::sidebar_footer();

@@ -86,6 +86,8 @@ public:
 	// passthrough box, the geometry is in stage space
 	bool box_enabled = false;
 	passthrough_box box;
+	// length of a room scan recording
+	uint32_t scan_seconds = 20;
 
 	// Input forwarding, per device. Off by default; only effective if the server permits it.
 	bool forward_keyboard = false;

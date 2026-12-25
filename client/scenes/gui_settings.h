@@ -55,6 +55,7 @@ struct settings_context
 	std::function<void()> enter_foveation_adjust;        // thumbstick foveation sub-mode
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
 	std::function<void()> enter_box_marking;             // mark the corners of the passthrough box
+	std::function<void()> start_scan_recording;          // record passthrough and head tracking for a room scan
 };
 
 void settings_video(const settings_context &);
@@ -66,5 +67,6 @@ bool settings_tracking(const settings_context &);
 void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
 void settings_passthrough_box(const settings_context &);
+void settings_debug(const settings_context &);
 
 } // namespace wivrn::gui
