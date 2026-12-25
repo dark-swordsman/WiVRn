@@ -421,9 +421,12 @@ void scenes::stream::gui_settings(float)
 	        .enter_box_marking = [this] {
 		        marking = box_marking{.box = application::get_config().box};
 		        next_gui_status = stream_tab::foveation_settings; },
-	        .start_scan_recording = [this] {
-		        scan.emplace();
+	        .start_scan_recording = [this](bool find) {
+		        scan = scan_recording{.find = find};
 		        next_gui_status = stream_tab::foveation_settings; },
+	        .save_scanned_room = [this] {
+		        log_box();
+		        spdlog::info("scanroom save"); },
 	};
 
 	switch (current_settings_page)
@@ -745,6 +748,8 @@ void scenes::stream::gui_toasts()
 
 void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicted_display_period)
 {
+	check_found_room();
+
 	if (auto new_status = next_gui_status.load(); new_status != gui_status)
 	{
 		spdlog::info("Switch tab from {} to {}", magic_enum::enum_name(gui_status), magic_enum::enum_name(new_status));

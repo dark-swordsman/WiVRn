@@ -221,8 +221,13 @@ private:
 		XrTime end = 0;
 		bool started = false;
 		bool cancel_held = true;
+		bool find = false; // short recording, to find the saved room
 	};
 	std::optional<scan_recording> scan;
+	// Identifies the last "Find my room": the PC answers with this number and the position of the box
+	int64_t pending_room = 0;
+	void log_box() const;
+	void check_found_room();
 	void cancel_scan();
 	// Returns false when nothing must be drawn, to keep the picture clean
 	bool update_scan(XrTime predicted_display_time);

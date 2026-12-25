@@ -55,7 +55,8 @@ struct settings_context
 	std::function<void()> enter_foveation_adjust;        // thumbstick foveation sub-mode
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
 	std::function<void()> enter_box_marking;             // mark the corners of the passthrough box
-	std::function<void()> start_scan_recording;          // record passthrough and head tracking for a room scan
+	std::function<void(bool)> start_scan_recording;      // record passthrough and head tracking for a room scan, true: only to find the saved room
+	std::function<void()> save_scanned_room;             // make the last recording the saved room
 };
 
 void settings_video(const settings_context &);

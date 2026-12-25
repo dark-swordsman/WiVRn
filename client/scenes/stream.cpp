@@ -49,6 +49,10 @@
 #include <vulkan/vulkan_raii.hpp>
 
 #include "wivrn_config.h"
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #if WIVRN_FEATURE_RENDERDOC
 #include "vk/renderdoc.h"
 #endif
@@ -1321,6 +1325,48 @@ void scenes::stream::cancel_scan()
 	scan.reset();
 }
 
+void scenes::stream::log_box() const
+{
+	const auto & b = application::get_config().box;
+	if (b.valid())
+		spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+}
+
+void scenes::stream::check_found_room()
+{
+#ifdef __ANDROID__
+	if (pending_room == 0)
+		return;
+
+	// "<number> <x> <y> <z> <yaw> <width> <depth>", written over adb by the recorder on the PC
+	char value[PROP_VALUE_MAX]{};
+	__system_property_get("debug.roomscan.box", value);
+	long long id = 0;
+	passthrough_box box = application::get_config().box;
+	if (sscanf(value, "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
+		return;
+	pending_room = 0;
+
+	const float sum = box.origin.x + box.origin.y + box.origin.z + box.yaw + box.width + box.depth;
+	if (not std::isfinite(sum) or not box.valid() or glm::length(box.origin) > 50 or box.width > 5 or box.depth > 5)
+	{
+		spdlog::warn("Ignored a bad box position from the PC: {}", value);
+		return;
+	}
+
+	auto & config = application::get_config();
+	config.box = box;
+	config.box_enabled = true;
+	config.save();
+	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
+	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
+	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
+	// This page draws the edges of the box
+	if (current_settings_page == settings_page::debug)
+		current_settings_page = settings_page::passthrough_box;
+#endif
+}
+
 bool scenes::stream::update_scan(XrTime now)
 {
 	const auto buzz = [this](float strength) {
@@ -1331,15 +1377,14 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = std::clamp<int64_t>(config.scan_seconds, 5, 60);
+		const int64_t seconds = scan->find ? 5 : std::clamp<int64_t>(config.scan_seconds, 5, 60);
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
-		const auto & b = config.box;
-		if (b.valid())
-			spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+		log_box();
+		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, config.scan_fps, config.scan_scale);
+		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_fps, scan->find ? 8 : config.scan_scale, scan->find ? "find" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;

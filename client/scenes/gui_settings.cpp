@@ -935,9 +935,28 @@ void settings_debug(const settings_context & ctx)
 	        .description = "PC recorder: " + status.value_or("not running"),
 	        .ui = ui_kind::button,
 	        .button_label = "Record",
-	        .on_click = ctx.start_scan_recording,
+	        .on_click = [&ctx] { ctx.start_scan_recording(false); },
 	        .enabled = [&status] { return status.has_value(); },
 	        .disabled_tooltip = "Start it on the PC: systemctl --user start room-scan-recorder",
+	});
+	list.push_back({
+	        .id = "##scan_find",
+	        .label = "Find my room",
+	        .description = "Look around slowly for 5 seconds. The piano box then moves to where the piano really is.",
+	        .ui = ui_kind::button,
+	        .button_label = "Find",
+	        .on_click = [&ctx] { ctx.start_scan_recording(true); },
+	        .enabled = [&status] { return status.has_value(); },
+	});
+	list.push_back({
+	        .id = "##scan_save",
+	        .label = "Save as my room",
+	        .description = "Uses the last recording and the piano box as they are now. Mark the piano first, without restarting the app in between.",
+	        .ui = ui_kind::button,
+	        .button_label = "Save",
+	        .on_click = ctx.save_scanned_room,
+	        .enabled = [&status, &config] { return status.has_value() and config.box.valid(); },
+	        .disabled_tooltip = "Needs the PC recorder and a marked piano.",
 	});
 	list.push_back({
 	        .id = "##scan_seconds",
