@@ -1377,14 +1377,13 @@ void scenes::stream::check_found_room()
 	{
 		spdlog::info("scanrec stop");
 		scan.reset();
-		next_gui_status = stream_tab::settings;
+		// Close the menu: nothing is under the pointer when the trigger is pressed next
+		next_gui_status = stream_tab::hidden;
+		gui_toast.lock()->emplace("Room found, the box is back in place", false);
 	}
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
-	// This page draws the edges of the box
-	if (current_settings_page == settings_page::debug)
-		current_settings_page = settings_page::passthrough_box;
 #endif
 }
 
