@@ -56,6 +56,8 @@ struct settings_context
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
 	std::function<void()> enter_box_marking;             // mark the corners of the passthrough box
 	std::function<void(bool)> start_scan_recording;      // record passthrough and head tracking for a room scan, true: only to find the saved room
+	std::function<void()> check_points;                  // touch known points, to measure how well the room was found
+	std::function<void()> fine_tune;                     // move the box by hand
 	std::function<void()> save_scanned_room;             // make the last recording the saved room
 };
 
@@ -69,5 +71,7 @@ void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
 void settings_passthrough_box(const settings_context &);
 void settings_debug(const settings_context &);
+// What the room scan recorder on the PC is doing, empty if it is not running
+std::optional<std::string> pc_recorder_status();
 
 } // namespace wivrn::gui

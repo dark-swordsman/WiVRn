@@ -910,7 +910,7 @@ void settings_passthrough_box(const settings_context & ctx)
 }
 
 // The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds
-static std::optional<std::string> pc_recorder_status()
+std::optional<std::string> pc_recorder_status()
 {
 #ifdef __ANDROID__
 	char value[PROP_VALUE_MAX]{};
@@ -942,10 +942,29 @@ void settings_debug(const settings_context & ctx)
 	list.push_back({
 	        .id = "##scan_find",
 	        .label = "Find my room",
-	        .description = "Look around slowly for 5 seconds. The piano box then moves to where the piano really is.",
+	        .description = "Look around until the controllers buzz, usually a few seconds. The piano box then moves to where the piano really is.",
 	        .ui = ui_kind::button,
 	        .button_label = "Find",
 	        .on_click = [&ctx] { ctx.start_scan_recording(true); },
+	        .enabled = [&status] { return status.has_value(); },
+	});
+	list.push_back({
+	        .id = "##scan_tune",
+	        .label = "Fine-tune the box",
+	        .description = "Move the box by hand. Every change is written down, to find patterns in the error.",
+	        .ui = ui_kind::button,
+	        .button_label = "Fine-tune",
+	        .on_click = ctx.fine_tune,
+	        .enabled = [&config] { return config.box.valid(); },
+	        .disabled_tooltip = "Mark the piano first.",
+	});
+	list.push_back({
+	        .id = "##scan_points",
+	        .label = "Check points",
+	        .description = "Touch the same corners after every Find my room. Shows how far each one is from the first time.",
+	        .ui = ui_kind::button,
+	        .button_label = "Touch points",
+	        .on_click = ctx.check_points,
 	        .enabled = [&status] { return status.has_value(); },
 	});
 	list.push_back({
@@ -959,6 +978,14 @@ void settings_debug(const settings_context & ctx)
 	        .disabled_tooltip = "Needs the PC recorder and a marked piano.",
 	});
 	list.push_back({
+	        .id = "##scan_manual",
+	        .label = "Stop by hand",
+	        .description = "Record until you press A, up to 5 minutes. For large rooms.",
+	        .ui = ui_kind::toggle,
+	        .get_bool = [&config] { return config.scan_manual; },
+	        .set_bool = [&config](bool v) { config.scan_manual = v; config.save(); },
+	});
+	list.push_back({
 	        .id = "##scan_seconds",
 	        .label = "Recording length",
 	        .description = "Starts after a 3 second countdown. The controllers buzz at the start and at the end.",
@@ -969,6 +996,7 @@ void settings_debug(const settings_context & ctx)
 	        .v_max = 60,
 	        .fmt = "%d s",
 	        .default_int = int(ctx.default_config.scan_seconds),
+	        .enabled = [&config] { return not config.scan_manual; },
 	});
 
 	list.push_back({

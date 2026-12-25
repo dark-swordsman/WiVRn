@@ -598,6 +598,7 @@ void scenes::stream::on_focused()
 void scenes::stream::on_unfocused()
 {
 	marking.reset();
+	tool.reset();
 	cancel_scan();
 	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
@@ -1046,7 +1047,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	// Allow the headset to time warp if we are redisplaying a frame
 	if ((not application::get_hmd_traits().discard_frame) or
 	    std::ranges::any_of(current_blit_handles, [](const auto & h) { return h and h->feedback.times_displayed < 2; }) or
-	    is_gui_interactable())
+	    is_gui_interactable() or scan)
 	{
 		assert(swapchain);
 
@@ -1332,6 +1333,42 @@ void scenes::stream::log_box() const
 		spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
 }
 
+void scenes::stream::update_scan_cover(glm::quat head, XrTime now)
+{
+	const float dt = scan->last ? std::clamp((now - scan->last) * 1e-9f, 0.f, 0.1f) : 0;
+	scan->last = now;
+	if (scan->begin == 0 or now < scan->begin)
+		return;
+
+#ifdef __ANDROID__
+	// "<number> <30 hex digits>": the PC knows better which directions are done
+	if (scan->find)
+	{
+		char value[PROP_VALUE_MAX]{};
+		__system_property_get("debug.roomscan.live", value);
+		long long id = 0;
+		char hex[31]{};
+		if (sscanf(value, "%lld %30[0-9a-f]", &id, hex) == 2 and id == pending_room and strlen(hex) == 30)
+		{
+			for (size_t i = 0; i < scan->done.size(); ++i)
+			{
+				const char c = hex[i / 4];
+				scan->done[i] = ((c <= '9' ? c - '0' : c - 'a' + 10) >> (3 - i % 4)) & 1;
+			}
+			return;
+		}
+	}
+#endif
+
+	const glm::vec3 forward = head * glm::vec3{0, 0, -1};
+	for (size_t i = 0; i < scan->done.size(); ++i)
+	{
+		if (glm::dot(forward, ::passthrough_box::scan_direction(i)) > std::cos(glm::radians(30.f)))
+			scan->looked[i] += dt;
+		scan->done[i] = scan->looked[i] > 0.7f;
+	}
+}
+
 void scenes::stream::check_found_room()
 {
 #ifdef __ANDROID__
@@ -1358,6 +1395,12 @@ void scenes::stream::check_found_room()
 	config.box = box;
 	config.box_enabled = true;
 	config.save();
+	if (scan)
+	{
+		spdlog::info("scanrec stop");
+		scan.reset();
+		next_gui_status = stream_tab::settings;
+	}
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
@@ -1377,7 +1420,7 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->find ? 5 : std::clamp<int64_t>(config.scan_seconds, 5, 60);
+		const int64_t seconds = scan->find ? 20 : config.scan_manual ? 300 : std::clamp<int64_t>(config.scan_seconds, 5, 60);
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
@@ -1396,9 +1439,13 @@ bool scenes::stream::update_scan(XrTime now)
 	}
 	scan->cancel_held = cancel_state;
 
-	if (now >= scan->end)
+	const bool ok_state = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
+	const bool stop = ok_state and not scan->ok_held and scan->started and not scan->find;
+	scan->ok_held = ok_state;
+
+	if (now >= scan->end or stop)
 	{
-		spdlog::info("scanrec stop");
+		spdlog::info("scanrec stop {}", now + boot_clock_offset());
 		scan.reset();
 		buzz(1);
 		next_gui_status = stream_tab::settings;
@@ -1413,7 +1460,7 @@ bool scenes::stream::update_scan(XrTime now)
 }
 
 std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
-        const std::array<XrPosef, view_count> & pose,
+        std::array<XrPosef, view_count> & pose,
         const std::array<XrFovf, view_count> & fov,
         XrTime display_time)
 {
@@ -1424,9 +1471,12 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	::passthrough_box box;
 	if (scan)
 	{
-		// Passthrough everywhere: the box is tiny and far below the floor
-		box = ::passthrough_box::from_points({0, -50, 0}, {0.1, -50, 0}, {0, -50, -0.1}, {});
-		mode = ::passthrough_box::mode::marking;
+		mode = ::passthrough_box::mode::scan;
+	}
+	else if (tool)
+	{
+		box = tool->box;
+		mode = tool->points ? ::passthrough_box::mode::marking : ::passthrough_box::mode::outline;
 	}
 	else if (marking)
 	{
@@ -1456,14 +1506,37 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		const auto & l = views[0].pose;
 		const auto & r = views[1].pose;
 		const bool tracked = flags & XR_VIEW_STATE_POSITION_TRACKED_BIT;
-		spdlog::info("scanpose {} {} {} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f}",
+		if (scan->begin and not scan->fov_logged)
+		{
+			scan->fov_logged = true;
+			spdlog::info("scanfov {:.6f} {:.6f} {:.6f} {:.6f}", fov[0].angleLeft, fov[0].angleRight, fov[0].angleUp, fov[0].angleDown);
+		}
+		++scan->frame;
+		spdlog::info("scanpose {} {} {} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {:.5f} {:.5f} {:.5f} {:.6f} {:.6f} {:.6f} {:.6f} {}",
 		             display_time,
 		             boot_offset,
 		             int(tracked),
 		             l.position.x, l.position.y, l.position.z,
 		             l.orientation.x, l.orientation.y, l.orientation.z, l.orientation.w,
 		             r.position.x, r.position.y, r.position.z,
-		             r.orientation.x, r.orientation.y, r.orientation.z, r.orientation.w);
+		             r.orientation.x, r.orientation.y, r.orientation.z, r.orientation.w,
+		             scan->frame);
+
+		update_scan_cover(glm::quat(l.orientation.w, l.orientation.x, l.orientation.y, l.orientation.z), display_time);
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			pose[i] = views[i].pose;
+			const auto & q = pose[i].orientation;
+			res[i] = ::passthrough_box::scan_uniform(
+			        scan->frame,
+			        scan->done,
+			        glm::quat(q.w, q.x, q.y, q.z),
+			        std::tan(fov[i].angleLeft),
+			        std::tan(fov[i].angleRight),
+			        std::tan(fov[i].angleUp),
+			        std::tan(fov[i].angleDown));
+		}
+		return res;
 	}
 
 	for (size_t i = 0; i < view_count; ++i)

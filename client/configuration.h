@@ -88,6 +88,8 @@ public:
 	passthrough_box box;
 	// length of a room scan recording
 	uint32_t scan_seconds = 20;
+	// record until A is pressed
+	bool scan_manual = false;
 	// frames per second used for the scan
 	uint32_t scan_fps = 10;
 	// the pictures are shrunk this many times per side

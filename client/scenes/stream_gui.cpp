@@ -424,6 +424,12 @@ void scenes::stream::gui_settings(float)
 	        .start_scan_recording = [this](bool find) {
 		        scan = scan_recording{.find = find};
 		        next_gui_status = stream_tab::foveation_settings; },
+	        .check_points = [this] {
+		        tool = room_tool{.points = true, .box = application::get_config().box};
+		        next_gui_status = stream_tab::foveation_settings; },
+	        .fine_tune = [this] {
+		        tool = room_tool{.points = false, .box = application::get_config().box};
+		        next_gui_status = stream_tab::foveation_settings; },
 	        .save_scanned_room = [this] {
 		        log_box();
 		        spdlog::info("scanroom save"); },
@@ -651,6 +657,92 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 		next_gui_status = stream_tab::settings;
 }
 
+void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicted_display_period)
+{
+	auto & t = *tool;
+	const auto aim = application::locate_controller(application::space(xr::spaces::aim_right), application::space(xr::spaces::world), predicted_display_time);
+	std::optional<glm::vec3> tip;
+	if (aim)
+		tip = aim->first + glm::mat3_cast(aim->second) * input->offset[xr::spaces::aim_right].first;
+
+	const bool ok_state = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
+	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	const bool ok = ok_state and not t.ok_held;
+	const bool cancel = cancel_state and not t.cancel_held;
+	if (not ok_state)
+		t.ok_held = false;
+	t.cancel_held = cancel_state;
+
+	ImGui::PushFont(nullptr, constants::gui::font_size_large);
+	if (not tip)
+		ImGui::TextUnformatted("Hold the right controller where the headset can see it");
+
+	if (t.points)
+	{
+		t.ok_held = ok_state;
+		// one step for each push of the stick
+		const float stick = application::read_action_float(settings_adjust).value_or(std::pair{0, 0}).second;
+		if (std::abs(stick) > 0.7f and t.scroll == 0)
+		{
+			t.point = std::clamp(t.point + (stick > 0 ? 1 : -1), 1, 20);
+			t.scroll = 1;
+		}
+		else if (std::abs(stick) < 0.3f)
+			t.scroll = 0;
+
+		const glm::vec3 p = tip.value_or(glm::vec3{0, -10, 0});
+		t.box = passthrough_box::from_points(p - glm::vec3{0.005, 0, 0}, p + glm::vec3{0.005, 0, 0}, p - glm::vec3{0, 0, 0.01}, {.above = 0.005, .below = 0.005, .front = 0, .sides = 0});
+		ImGui::Text("Point %d", t.point);
+		ImGui::TextUnformatted("Touch it with the front tip of the right controller, then press A");
+		ImGui::TextUnformatted("Right stick: choose the point. B: done");
+		ImGui::TextUnformatted(wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str());
+		if (ok and tip)
+		{
+			spdlog::info("scanpoint {} {:.5f} {:.5f} {:.5f}", t.point, tip->x, tip->y, tip->z);
+			application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 50'000'000, 0, 0.7);
+		}
+	}
+	else
+	{
+		// The box follows the controller at a quarter of its speed, which makes small moves easy
+		constexpr float speed = 0.25;
+		if (ok_state and not t.ok_held and aim)
+		{
+			if (t.grab)
+			{
+				t.box.origin += (aim->first - t.grab->first) * speed;
+				const glm::vec3 a = t.grab->second * glm::vec3{0, 0, -1}, b = aim->second * glm::vec3{0, 0, -1};
+				if (std::hypot(a.x, a.z) > 0.3f and std::hypot(b.x, b.z) > 0.3f)
+					t.box.yaw += std::remainder(std::atan2(-b.x, -b.z) - std::atan2(-a.x, -a.z), float(2 * M_PI)) * speed;
+			}
+			t.grab = aim;
+		}
+		else
+			t.grab.reset();
+
+		const auto & old = application::get_config().box;
+		const glm::vec3 d = t.box.origin - old.origin;
+		ImGui::TextUnformatted("Hold A and move the right controller: the box follows slowly");
+		ImGui::TextUnformatted(fmt::format("Moved {:.1f} cm, turned {:.1f} degrees", glm::length(d) * 100, glm::degrees(t.box.yaw - old.yaw)).c_str());
+		ImGui::TextUnformatted("B: save and close");
+		if (cancel)
+		{
+			if (glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f)
+			{
+				spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", old.origin.x, old.origin.y, old.origin.z, old.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
+				auto & config = application::get_config();
+				config.box = t.box;
+				config.save();
+			}
+		}
+	}
+	ImGui::PopFont();
+
+	// the tool is closed when the gui status changes
+	if (cancel)
+		next_gui_status = stream_tab::settings;
+}
+
 void scenes::stream::gui_applications()
 {
 	auto now = instance.now();
@@ -780,6 +872,11 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			marking.reset();
 			stored_gui_status = stream_tab::settings;
 		}
+		if (tool and gui_status != stream_tab::foveation_settings)
+		{
+			tool.reset();
+			stored_gui_status = stream_tab::settings;
+		}
 		if (scan and gui_status != stream_tab::foveation_settings)
 		{
 			cancel_scan();
@@ -866,7 +963,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		switch (gui_status)
 		{
 			case stream_tab::foveation_settings: {
-				if (marking or scan)
+				if (marking or scan or tool)
 				{
 					// Above the line of sight, to leave the view of the piano clear
 					imgui_ctx->layers()[0].orientation = head_position->second;
@@ -1043,9 +1140,15 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			{
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
 				ImGui::Text("Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
+				if (scan->find)
+					ImGui::TextUnformatted("Look around until the controllers buzz. Blue areas are not done yet");
+				else if (application::get_config().scan_manual)
+					ImGui::TextUnformatted("Press A to stop");
 				ImGui::TextUnformatted("Press B to cancel");
 				ImGui::PopFont();
 			}
+			else if (tool)
+				gui_room_tool(predicted_display_time, predicted_display_period * 1.e-9f);
 			else if (marking)
 				gui_box_marking(predicted_display_time, predicted_display_period * 1.e-9f);
 			else

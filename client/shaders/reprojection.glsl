@@ -113,8 +113,40 @@ vec2 box_coverage()
 	return vec2(coverage, coverage * max(front, back));
 }
 
+// Scan progress and frame number, as light to add in blue: the scanner on the PC only reads red
+float scan_light()
+{
+	// Strip with the frame number, near the bottom of the picture
+	vec2 strip = vec2((inPosition.x + 0.5) * 20.0, abs(inPosition.y - 0.65));
+	if (strip.y < 0.07 && abs(inPosition.x) < 0.55)
+	{
+		int cell = int(floor(strip.x));
+		if (strip.y > 0.035 || cell < 0 || cell > 19)
+			return 0.0;
+		return ((int(box_dy.w) >> (19 - cell)) & 1) == 1 ? 0.15 : 0.0;
+	}
+
+	vec3 dir = normalize(box_dx.xyz * inPosition.x + box_dy.xyz * inPosition.y + box_d0.xyz);
+	vec2 field = vec2((degrees(atan(dir.x, -dir.z)) + 180.0) / 15.0, (degrees(asin(clamp(dir.y, -1.0, 1.0))) + 60.0) / 20.0);
+	if (field.y < 0.0 || field.y >= 5.0)
+		return 0.0;
+	int i = (int(floor(field.x)) % 24) * 5 + int(floor(field.y));
+	float words[5] = float[5](box_d0.w, box_eye.x, box_eye.y, box_eye.z, box_eye.w);
+	if (((int(words[i / 24]) >> (23 - i % 24)) & 1) == 1)
+		return 0.0; // done: clear view
+	vec2 edge = abs(field - round(field)) * vec2(15.0, 20.0);
+	return min(edge.x, edge.y) < 0.5 ? 0.12 : 0.03;
+}
+
 void main()
 {
+	if (box_dx.w > 3.5)
+	{
+		// No alpha: this is added to the passthrough picture
+		outColor = vec4(0.0, 0.0, scan_light(), 0.0);
+		return;
+	}
+
 	if (alpha == 1)
 	{
 		// Avoid sampling between the eyes
