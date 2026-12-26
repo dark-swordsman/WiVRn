@@ -15,7 +15,6 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/auto_find.h` | Decides when to look for the room without being asked, or to suggest it |
 | `client/recording_limit.h` | Longest recording: 30 minutes. It then ends as if A was pressed, with a message a minute before |
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
-| `client/utils/pc_property.h` | Reads the short messages from the PC |
 | `build-piano.sh`, `install-piano.sh` | Build and install the app |
 | `tools/sim/` | Runs the app on a PC with a simulated headset, and its tests: [docs/simulated-headset.md](docs/simulated-headset.md) |
 | `client/utils/pc_property.h` | Reads a message from the PC: a system property on the Quest, a file for the simulated headset |
