@@ -16,6 +16,7 @@ Needs a graphics card with Vulkan, Python with numpy, opencv and cupy (the envir
 | Option | |
 |---|---|
 | `-j 4` | how many tests at the same time (3). Each starts its own headset. Four at once give the same results as one, also while something is being compiled |
+| `--point` | point at every menu item with the controller instead of pressing it directly |
 | `--record` | videos of what the headset shows and of the room from outside, in a new folder in `/data/Videos/WiVRn-Piano-sim` (`--videos` for another place) |
 | `--live FOLDER` | keeps `first-person.jpg` and `external.jpg` up to date there. The file `rate` next to that folder says how many a second, 1 to 30. Without the option: `~/.local/state/work-view/live`, if that exists; `--live off` for none. With `--camera` only when asked for: it halves the number of camera pictures a second |
 | `--profile` | what each part costs (processor, graphics, encoder, memory), and what the script waited for |
@@ -76,7 +77,7 @@ tools/sim/build.sh
 | Video from the server | Uncompressed, one size, 30 a second, no encryption or pairing, no sound |
 | Tracking | Exact. The scanner gets the true head positions |
 | adb | Log lines, screen recording and system properties go through files |
-| Menu | Clicks go through the pointer of the controller, but the script knows where the buttons are |
+| Menu | `click` and `show` tell the app to press or scroll to an item, without aiming: the item's own code runs, a third less time per test. `box_marking` points with the controller, as a person does; `--point` makes every test do that. Use it after changes to the menus or the pointer |
 
 Monado is changed in four more ways: it counts the app's frames and the positions it received, for the test script; it accepts passthrough without flags, as the Quest does; it keeps the last picture when the app skips a frame, as the Quest does; and its field of view is that of a Quest 2.
 

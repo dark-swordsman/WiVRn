@@ -68,7 +68,7 @@ class Capture:
 
 class Headset:
     def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False, app=None):
-        s.old = bool(app); s.dir = OUT/'run'/name; s.props = s.dir/'properties'
+        s.old = bool(app); s.direct = s.direct and not s.old; s.dir = OUT/'run'/name; s.props = s.dir/'properties'
         old = s.dir/'capture'; old.is_symlink() and pathlib.Path(os.readlink(old)).unlink(missing_ok=True); old.unlink(missing_ok=True)
         if not keep_config: shutil.rmtree(s.dir, ignore_errors=True)
         for d in ('home', 'config/monado', 'config/wivrn', 'runtime', 'cache', 'data', 'properties'): (s.dir/d).mkdir(parents=True, exist_ok=True)
@@ -224,8 +224,18 @@ class Headset:
             if q is None: a, q = search()
             p = q
         raise AssertionError(f'could not point at {x:.0f}, {y:.0f}: got to {p}, turned {a}')
+    direct = not os.environ.get('SIM_POINT')                                # use menu items without pointing at them: faster, and the same code of the app runs
+    def do(s, verb, label, timeout=5., last=False):
+        """press a menu item, or scroll to it, without the controller"""
+        done = s.props/'done'; done.unlink(missing_ok=True); s.tell('do', f'{verb} {"last" if last else "first"} {label}'); end = time.time()+timeout
+        while not done.exists():
+            if time.time() > end or s.app.poll() is not None: (s.props/'do').unlink(missing_ok=True); raise AssertionError(f'no "{label}" in the menu')
+            time.sleep(.003)
+        if done.read_text().strip() != 'ok': raise AssertionError(f'"{label}" is greyed out')
+        s.frames(4)
     def show(s, label, area, tries=25):
         """scroll with the right stick until a button is in view; area: a point of the page or list to scroll"""
+        if s.direct: s.do('scroll', label); return s.fresh()
         for _ in range(tries):
             try:
                 r = s.find(label, 0)[1]
@@ -234,6 +244,7 @@ class Headset:
             s.point(*area); s.push('right', -1, .12)
         raise AssertionError(f'could not scroll to "{label}"')
     def click(s, label, timeout=5., last=False):
+        if s.direct: return s.do('press', label, timeout, last)
         for _ in range(6):                                                  # a list may still be scrolling
             _, r, enabled = s.find(label, timeout, last)
             if not enabled: raise AssertionError(f'"{label}" is greyed out')
