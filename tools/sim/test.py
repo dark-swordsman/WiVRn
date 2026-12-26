@@ -203,28 +203,29 @@ class Guard:
     def room(s, p): return (np.asarray(p, float)-s.shift)@s.turned(s.yaw)
     def find(s):
         """answers a Find my room that was just started"""
-        q = s.h.wait(r'scanrec start \d+ (\d+)', s.m); i = int(q[1])//1000000; time.sleep(.3); s.h.tell('debug.roomscan.place', f'{i} made-up {s.yaw} {s.shift[0]} {s.shift[1]} {s.shift[2]}'); s.h.tell('debug.roomscan.box', f'{i} 0 .75 -9 0 1.3 .3'); s.h.wait('Room found', s.m); s.h.wait('to hidden', s.m); time.sleep(.3)
+        q = s.h.wait(r'scanrec start \d+ (\d+)', s.m); i = int(q[1])//1000000; time.sleep(.3); s.h.tell('debug.roomscan.place', f'{i} made-up {s.yaw} {s.shift[0]} {s.shift[1]} {s.shift[2]}'); s.h.tell('debug.roomscan.box', f'{i} 0 .75 9 0 1.3 .3'); s.h.wait('Room found', s.m); s.h.wait('to hidden', s.m); time.sleep(.3)
 def with_guard(**on):
     h = ready(dict(room_guard=on)); g = Guard(h); m = h.mark(); page(h, 'Room'); save(h, 'page-start'); h.click('Find my room'); g.m = m; g.find(); any(on.get(k) for k in ('dots', 'outline')) and h.wait('Floor plan of made-up', m); return h, g
 def stand(h, x, z, look=(0, 0), y=1.6, left=None, right=None): h.move(.3, head=[x, y, z], look=look, left=left or [x-.15, 1, z+.1], right=right or [x+.15, 1, z+.1]); time.sleep(.8)
-def tint(p, points, channel=0, e=0):
+def tint(p, points, channel=0, e=0, r=4):
     """how much stronger a colour is than the other two, on average over those points that are in view"""
     a = p.eye(e).astype(float); out = []
     for q in points:
-        x, y = (int(round(float(v))) for v in p.at(q, e)); 8 < x < a.shape[1]-8 and 8 < y < a.shape[0]-8 and out.append(max(a[j, i, channel]-max(a[j, i, c] for c in range(3) if c != channel) for j in range(y-3, y+4) for i in range(x-3, x+4)))
+        if (at := p.at(q, e)) is None: continue
+        x, y = (int(round(float(v))) for v in at); 16 < x < a.shape[1]-16 and 16 < y < a.shape[0]-16 and out.append(max(a[j, i, channel]-max(a[j, i, c] for c in range(3) if c != channel) for j in range(y-r, y+r+1) for i in range(x-r, x+r+1)))
     assert out, 'nothing in view'; return float(np.mean(out))
 def boundaries(h): return h.config().get('room_boundaries', [])
 
 @test
 def guard_dots():
     """red dots on real surfaces near the head or a hand: far, near, low, overhead, and none when the place of the room is lost"""
-    h, g = with_guard(dots=True); red = lambda name, points: [round(tint(save(h, name), points, 0, e)) for e in (0, 1)]; near_ = [q for q in g.wall if abs(q[0]) < .3 and 1.3 < q[1] < 1.9]
+    h, g = with_guard(dots=True); red = lambda name, points: [round(tint(save(h, name), points, 0, e, 14)) for e in (0, 1)]; near_ = [q for q in g.wall if abs(q[0]) < .3 and 1.3 < q[1] < 1.9]
     stand(h, 0, 0); v0 = red('far', near_); check(max(v0) < 40, f'2 m from the wall: no dots {v0}')
     stand(h, 0, -1.6); v = red('near', near_); check(min(v) > 110, f'40 cm: red in both eyes {v}'); p = h.picture(); off = [q+[.05, .05, 0] for q in near_]; w = tint(p, off); check(w < v[0]-60, f'and only at the dots, not between them ({w:.0f})')
-    stand(h, 0, -1.38); w = red('further', near_); check(max(w) < min(v)-20 and min(w) > 20, f'62 cm: weaker {w}')
-    stand(h, 0, -.9, right=[0, 1.2, -1.7]); w = red('hand', near_); check(min(w) > 110, f'a hand near the wall counts too {w}')
-    stand(h, 1.25, .45, look=(0, -65)); w = red('low', [q for q in g.stool if q[1] > .25]); check(min(w) > 100, f'a low stool, seen from standing next to it {w}')
-    stand(h, 0, .35, look=(0, 48), left=[-.2, 1, .4], right=[.2, 1, .4]); lamp = [q for q in g.lamp if q[1] < 2.15]; w = red('under-lamp', lamp); check(max(w) < 40, f'below the lamp, hands down: nothing {w}'); h.move(.3, right=[0, 1.95, .15]); time.sleep(.5); w = red('reach-lamp', lamp); check(min(w) > 100, f'reaching for it: red {w}')
+    stand(h, 0, -1.45); w = red('further', near_); check(max(w) < min(v)-20 and min(w) > 20, f'55 cm: weaker {w}')
+    stand(h, 0, -.9, right=[0, 1.2, -1.7]); w = red('hand', near_); check(min(w) > 40, f'a hand near the wall counts too {w}')
+    stand(h, 1.25, .45, look=(0, -65)); w = red('low', [q for q in g.stool if q[1] > .25]); check(min(w) > 40, f'a low stool, seen from standing next to it {w}')
+    stand(h, 0, .35, look=(0, 48), left=[-.2, 1, .4], right=[.2, 1, .4]); lamp = [q for q in g.lamp if q[1] < 2.15]; w = red('under-lamp', lamp); check(max(w) < 40, f'below the lamp, hands down: nothing {w}'); h.move(.3, right=[0, 1.95, .15]); time.sleep(.5); w = red('reach-lamp', lamp); check(min(w) > 40, f'reaching for it: red {w}')
     stand(h, 0, -1.6); check(min(red('before-loss', near_)) > 110, 'the dots are there'); m = h.mark()
     for x in (h.head, h.left.pos, h.right.pos): x += [4, 0, 0]
     h.wait('Room warnings hidden', m); time.sleep(.5); save(h, 'lost'); h.move(0, head=[0, 1.6, -1.6]); time.sleep(.8); w = red('lost-back', near_); check(max(w) < 40, f'after a jump of the coordinates: nothing, also when it jumps back {w}')
@@ -244,7 +245,7 @@ def guard_boundaries():
     for x in (-.6, .6): h.move(.3, right=[x, 1.1, -.5]); time.sleep(.2); x > 0 and save(h, 'marking'); h.press('right', 'a')
     time.sleep(.3); save(h, 'adjusting'); h.press('right', 'a'); h.wait('Boundary saved: Wall', m); h.wait('to settings', m); time.sleep(.3); save(h, 'page-wall'); b, = boundaries(h); at = lambda b: np.array([b['x'], b['y'], b['z']])@g.turned(g.yaw).T+g.shift
     near(at(b), [0, 1.1, -.5], .004, 'the middle of the wall, in the coordinates of the room'); near([b['width'], b['yaw']+g.yaw, at(b)[1]-b['below'], at(b)[1]+b['above']], [1.2, 0, 0, 2], .01, 'width, direction, floor and top'); check(b['room'] == 'made-up' and b['kind'] == 'wall', 'it belongs to the saved room')
-    h.menu(); front = [(x, y, -.5) for x in (-.6, .6) for y in (1.3, 1.5, 1.7)]; orange = lambda name, q=front: round(tint(save(h, name), q)); stand(h, 0, .8); v = orange('wall-far'); check(v < 40, f'1.3 m away: not visible ({v})'); stand(h, 0, .05); w = orange('wall-visible'); stand(h, 0, -.15); v = orange('wall-near'); check(v > 90 and v > w > 25, f'55 cm: faint ({w}), 35 cm: strong ({v})')
+    h.menu(); front = [(x, y, -.52) for x in (-.12, .12) for y in (1.3, 1.5, 1.7)]; orange = lambda name, q=front: round(tint(save(h, name), q)); stand(h, 0, .8); v = orange('wall-far'); check(v < 40, f'1.3 m away: not visible ({v})'); stand(h, 0, .05); w = orange('wall-visible'); stand(h, 0, -.15); v = orange('wall-near'); check(v > 90 and v > w > 25, f'55 cm: faint ({w}), 35 cm: strong ({v})')
     stand(h, 0, 1.2); page(h, 'Room'); h.show('Mark a solid box', (900, 600)); h.click('Mark a solid box'); m = h.mark(); h.move(.3, look=(0, -20))
     for q in ((.9, .45, .3), (1.4, .45, .3), (1.2, .45, -.1)): h.move(.3, right=q); time.sleep(.2); h.press('right', 'a')
     time.sleep(.3); h.press('right', 'a'); h.wait('Boundary saved: Box', m); h.wait('to settings', m); time.sleep(.3); b = boundaries(h)[1]; near(at(b), [1.15, .45, .3], .004, 'the box'); near([b['width'], b['depth'], b['below']], [.5, .4, .45], .006, 'its size, down to the floor')

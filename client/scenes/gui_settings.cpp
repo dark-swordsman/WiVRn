@@ -1127,7 +1127,7 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 	slider("##guard_outline_strength", _("Strength of the outline"), "", &room_guard::settings::outline_strength, 100, 5, 100, "%d%%");
 	slider("##guard_outline_range", _("Range of the outline"), "", &room_guard::settings::outline_range, 10, 10, 100, "%d x 10 cm");
 
-	ui::page_header(_("Room warnings"), _("A help for moving around, not a safety system: keep the boundary of the headset on. It knows your room as it was recorded. Moved furniture, people and pets are not in it."));
+	ui::page_header(_("Room warnings"), _("A help for moving around, not a safety system: keep the boundary of the headset on.\nIt knows your room as it was recorded. Moved furniture, people and pets are not in it."));
 	render_settings(ctx, "##boundaries", list);
 	list.clear();
 

@@ -53,7 +53,7 @@ float light(vec3 p)
 	for (int i = 0; i < 3; ++i)
 		if (who[i].w > 0.0 && p.y <= who[i].y + fade.w)
 			d = min(d, distance(p.xz, who[i].xz));
-	return fade.z * (1.0 - smoothstep(fade.y, max(fade.x, fade.y + 0.01), d));
+	return fade.z * clamp((fade.x - d) / max(fade.x - fade.y, 0.01), 0.0, 1.0);
 }
 
 vec3 to_eye(vec3 p)
