@@ -35,6 +35,7 @@
 #include "wivrn_client.h"
 #include "wivrn_packets.h"
 #include "xr/space.h"
+#include <map>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -251,6 +252,8 @@ private:
 		bool painting = false;
 		scan_paint::offset moved; // kind::room
 		int point = 1;
+		int confirm = 0; // this point was touched far from its saved place: ask once
+		std::string message;
 		float scroll = 0;
 		::passthrough_box box;
 		bool ok_held = true;
@@ -258,6 +261,11 @@ private:
 		std::optional<std::pair<glm::vec3, glm::quat>> grab; // last controller position while A is held
 	};
 	std::optional<room_tool> tool;
+	// Where check points were touched, until the headset moves its coordinates
+	std::map<int, glm::vec3> touched_points;
+	uint32_t touched_stage = 0;
+	std::vector<scan_paint::cell> point_marks();
+	void gui_check_points(bool ok, std::optional<glm::vec3> tip);
 	void close_tool();
 	void gui_room_tool(XrTime predicted_display_time, float predicted_display_period);
 	void log_box() const;

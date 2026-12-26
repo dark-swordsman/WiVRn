@@ -18,6 +18,7 @@
  */
 
 #include "stream.h"
+#include "stage_changes.h"
 
 #include "application.h"
 #include "configuration.h"
@@ -424,7 +425,8 @@ void scenes::stream::gui_settings(float)
 	        .start_scan_recording = [this](bool find) {
 		        start_scan(find, false); },
 	        .check_points = [this] {
-		        tool = room_tool{.what = room_tool::kind::points, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::points};
+		        spdlog::info("scanpoints start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .fine_tune = [this] {
 		        tool = room_tool{.what = room_tool::kind::box, .box = application::get_config().box};
@@ -660,6 +662,62 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 		next_gui_status = stream_tab::settings;
 }
 
+void scenes::stream::gui_check_points(bool ok, std::optional<glm::vec3> tip)
+{
+	auto & t = *tool;
+	if (touched_stage != stage_changes)
+	{
+		touched_points.clear();
+		touched_stage = stage_changes;
+	}
+	const auto saved = paint ? paint->saved_points() : std::map<int, glm::vec3>{};
+	const auto known = [&](int n) -> std::optional<glm::vec3> {
+		if (auto it = saved.find(n); it != saved.end())
+			return it->second;
+		if (auto it = touched_points.find(n); it != touched_points.end())
+			return it->second;
+		return std::nullopt;
+	};
+
+	// The number is the first thing to see: it was easy to touch every corner as point 1
+	const ImVec4 green{0.1, 1, 0.25, 1}, blue{0.3, 0.7, 1, 1}, grey{0.5, 0.5, 0.5, 1};
+	ImGui::TextColored(green, "Point %d", t.point);
+	ImGui::SameLine();
+	ImGui::Text("  Push the right stick up or down for another number");
+	for (int n = 1; n <= 20; ++n)
+	{
+		if (n > 1)
+			ImGui::SameLine();
+		if (n == t.point)
+			ImGui::TextColored(green, "[%d]", n);
+		else
+			ImGui::TextColored(known(n) ? blue : grey, "%d", n);
+	}
+	ImGui::Text(known(t.point) ? "Touch the same corner again with the front tip of the right controller, then press A" : "New point: touch a corner with the front tip of the right controller, then press A");
+	ImGui::TextUnformatted("B: done. Blue: saved. Green: this one. Orange: touched now");
+	ImGui::TextUnformatted(t.message.empty() ? wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str() : t.message.c_str());
+
+	if (not ok or not tip)
+		return;
+
+	const auto buzz = [this](float strength, XrDuration duration) {
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, duration, 0, strength);
+	};
+	const auto place = known(t.point);
+	if (const float away = place ? glm::distance(*place, *tip) : 0; away > 0.3f and t.confirm != t.point)
+	{
+		t.confirm = t.point;
+		t.message = fmt::format("Not saved: that is {:.0f} cm from point {}. Choose another number, or press A again to save it anyway", away * 100, t.point);
+		buzz(1, 400'000'000);
+		return;
+	}
+	t.confirm = 0;
+	t.message.clear();
+	touched_points[t.point] = *tip;
+	spdlog::info("scanpoint {} {:.5f} {:.5f} {:.5f}", t.point, tip->x, tip->y, tip->z);
+	buzz(0.7, 50'000'000);
+}
+
 void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicted_display_period)
 {
 	auto & t = *tool;
@@ -688,6 +746,8 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		if (std::abs(stick) > 0.7f and t.scroll == 0)
 		{
 			t.point = std::clamp(t.point + (stick > 0 ? 1 : -1), 1, 20);
+			t.confirm = 0;
+			t.message.clear();
 			t.scroll = 1;
 		}
 		else if (std::abs(stick) < 0.3f)
@@ -695,15 +755,7 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 
 		const glm::vec3 p = tip.value_or(glm::vec3{0, -10, 0});
 		t.box = passthrough_box::from_points(p - glm::vec3{0.005, 0, 0}, p + glm::vec3{0.005, 0, 0}, p - glm::vec3{0, 0, 0.01}, {.above = 0.005, .below = 0.005, .front = 0, .sides = 0});
-		ImGui::Text("Point %d", t.point);
-		ImGui::TextUnformatted("Touch it with the front tip of the right controller, then press A");
-		ImGui::TextUnformatted("Right stick: choose the point. B: done");
-		ImGui::TextUnformatted(wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str());
-		if (ok and tip)
-		{
-			spdlog::info("scanpoint {} {:.5f} {:.5f} {:.5f}", t.point, tip->x, tip->y, tip->z);
-			application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 50'000'000, 0, 0.7);
-		}
+		gui_check_points(ok, tip);
 	}
 	else
 	{

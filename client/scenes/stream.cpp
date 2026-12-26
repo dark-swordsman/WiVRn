@@ -1102,7 +1102,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		                      box,
 		                      image_index);
 
-		const bool show_room = tool and tool->what == room_tool::kind::room;
+		const bool show_room = tool and tool->what != room_tool::kind::box;
 		if (show_room or (scan and not scan->find))
 		{
 			bool & painting = show_room ? tool->painting : scan->painting;
@@ -1113,7 +1113,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 				painting = true;
 				paint->start();
 			}
-			paint->draw(command_buffer, image_index, pose, fov, extents, show_room ? tool->moved : scan_paint::offset{});
+			std::vector<scan_paint::cell> marks;
+			if (tool and tool->what == room_tool::kind::points)
+				marks = point_marks();
+			paint->draw(command_buffer, image_index, pose, fov, extents, show_room ? tool->moved : scan_paint::offset{}, marks);
 		}
 		else if (paint)
 			paint->stop();
@@ -1391,7 +1394,21 @@ void scenes::stream::close_tool()
 {
 	if (tool and tool->what == room_tool::kind::room)
 		spdlog::info("scanview stop");
+	if (tool and tool->what == room_tool::kind::points)
+		spdlog::info("scanpoints stop");
 	tool.reset();
+}
+
+std::vector<scan_paint::cell> scenes::stream::point_marks()
+{
+	using style = scan_paint::point_style;
+	std::vector<scan_paint::cell> res;
+	for (const auto & [number, p]: paint->saved_points())
+		res.push_back(scan_paint::mark(number, p, number == tool->point ? style::selected : style::saved));
+	if (touched_stage == stage_changes)
+		for (const auto & [number, p]: touched_points)
+			res.push_back(scan_paint::mark(number, p, style::touched));
+	return res;
 }
 
 void scenes::stream::cancel_scan()
@@ -1595,7 +1612,7 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	}
 
 	// The dots need a picture that follows the head. The stream is not visible then
-	if (tool and tool->what == room_tool::kind::room)
+	if (tool and tool->what != room_tool::kind::box)
 	{
 		for (size_t i = 0; i < view_count; ++i)
 		{

@@ -23,13 +23,17 @@
 
 #include "vk/allocation.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -47,11 +51,27 @@ public:
 
 	// Position in the room in cm, in stage space. quality: 0 barely measured to 3 well measured for 6 cm paint,
 	// 4 a detail and 5 a surface of the saved room, as dots.
+	// From 16: a check point, 16 + 4 * number + style, with the position in mm
 	// A cell that is sent again replaces the earlier one
 	struct cell
 	{
 		int16_t x, y, z, quality;
 	};
+
+	// Check points are drawn as a ring with their number, in the colour of the style
+	enum class point_style
+	{
+		saved = 0,
+		selected = 1,
+		touched = 2, // where it was touched just now
+	};
+	static constexpr int first_point_kind = 16;
+	static constexpr size_t max_marks = 64;
+	static cell mark(int number, glm::vec3 p, point_style style)
+	{
+		const auto mm = [](float x) { return int16_t(std::lround(std::clamp(x, -32.f, 32.f) * 1000)); };
+		return {mm(p.x), mm(p.y), mm(p.z), int16_t(first_point_kind + 4 * number + int(style))};
+	}
 
 private:
 	vk::raii::Device & device;
@@ -72,6 +92,7 @@ private:
 
 	std::mutex mutex;
 	std::vector<cell> received; // not in the buffer yet
+	std::map<int, glm::vec3> points; // saved check points sent by the PC
 	std::atomic<bool> quit = false;
 	std::thread receiver;
 
@@ -85,6 +106,7 @@ public:
 	// Forget the paint and listen for new one
 	void start();
 	void stop();
+	std::map<int, glm::vec3> saved_points();
 
 	// Moves everything that is drawn: first turned around the vertical axis, then shifted
 	struct offset
@@ -94,5 +116,5 @@ public:
 	};
 
 	// Must be recorded after the picture has been drawn to the image
-	void draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved);
+	void draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved, std::span<const cell> marks = {});
 };

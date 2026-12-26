@@ -985,7 +985,7 @@ void settings_debug(const settings_context & ctx)
 	list.push_back({
 	        .id = "##scan_points",
 	        .label = "Check points",
-	        .description = "Touch the same corners after every Find my room. Shows how far each one is from the first time.",
+	        .description = "Touch the same corners after every Find my room. Choose the number with the right stick. Saved points are drawn in the room with their number, and it shows how far you are from the first time.",
 	        .ui = ui_kind::button,
 	        .button_label = "Touch points",
 	        .on_click = ctx.check_points,
