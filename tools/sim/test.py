@@ -228,6 +228,20 @@ def replay():
 
 exec(compile(pathlib.Path(__file__).with_name('test_boxes.py').read_text(), 'test_boxes.py', 'exec'))      # tests of piano12, in the names of this file
 
+STATE = os.path.expanduser('~/.local/state/work-view')            # a page that shows running work, if there is one: live/ takes pictures, tests/ how far the tests are
+class Progress:
+    """passed, failed, total and what is running, in tests/$WORK_VIEW_NAME.json; nothing without that variable"""
+    def __init__(s, total): s.total, s.passed, s.failed, s.now, s.lock = total, 0, 0, [], threading.Lock(); s.write()
+    def start(s, what):
+        with s.lock: s.now.append(what); s.write()
+    def done(s, what, ok):
+        with s.lock: s.now.remove(what); s.passed += bool(ok); s.failed += not ok; s.write()
+    def write(s):
+        import json
+        if not (name := os.environ.get('WORK_VIEW_NAME')): return
+        try:
+            os.makedirs(STATE+'/tests', exist_ok=True); path = f'{STATE}/tests/{os.path.basename(name)}'; f = open(f'{path}.new', 'w'); json.dump(dict(passed=s.passed, failed=s.failed, total=s.total, running=', '.join(s.now)), f); f.close(); os.replace(f'{path}.new', f'{path}.json')
+        except OSError as e: print('no progress file:', e)
 
 def run(name):
     """one test, in this process"""
@@ -249,31 +263,39 @@ if __name__ == '__main__':
         except AssertionError as e: q = dict(failed=str(e)[:200])
         q = dict(camera=camera, seed=seed, **q); print(json.dumps(q), flush=True); f = open(OUT/'trials.jsonl', 'a'); f.write(json.dumps(q)+'\n'); f.close(); [h.close() for h in HEADSETS]; os._exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == '--one': sandbox(); os._exit(run(sys.argv[-1]))
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('names', nargs='*'); a.add_argument('-j', type=int, default=3, help='how many at the same time'); a.add_argument('-l', action='store_true', help='list the tests'); a.add_argument('--record', action='store_true', help='videos: what the headset shows, and the room from outside'); a.add_argument('--videos', default='/data/Videos/WiVRn-Piano-sim', help='folder for them; each run gets its own folder in it'); a.add_argument('--camera', metavar='FEED', help='instead of the tests: scan and find the made-up room with this camera picture, and print the errors. clean, real, bad, or with changes: clean+noise, real-warp; several with commas'); a.add_argument('--runs', type=int, default=3, help='how often for each --camera'); a.add_argument('--live', metavar='FOLDER', help='keep first-person.jpg and external.jpg there up to date'); a = a.parse_args()
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('names', nargs='*'); a.add_argument('-j', type=int, default=3, help='how many at the same time'); a.add_argument('-l', action='store_true', help='list the tests'); a.add_argument('--record', action='store_true', help='videos: what the headset shows, and the room from outside'); a.add_argument('--videos', default='/data/Videos/WiVRn-Piano-sim', help='folder for them; each run gets its own folder in it'); a.add_argument('--camera', metavar='FEED', help='instead of the tests: scan and find the made-up room with this camera picture, and print the errors. clean, real, bad, or with changes: clean+noise, real-warp; several with commas'); a.add_argument('--runs', type=int, default=3, help='how often for each --camera'); a.add_argument('--seed', type=int, default=1, help='of the first run for each --camera; the next ones count up'); a.add_argument('--live', metavar='FOLDER', help=f'keep first-person.jpg and external.jpg there up to date; {STATE}/live if that exists, "off" for none'); a = a.parse_args()
     if a.l: [print(f'{k:14} {f.__doc__}') for k, f in TESTS.items()]; sys.exit()
-    if a.live: os.environ['WIVRN_SIM_LIVE'] = os.path.abspath(a.live)
+    if a.live == 'off': os.environ.pop('WIVRN_SIM_LIVE', None)
+    elif a.live: os.environ['WIVRN_SIM_LIVE'] = os.path.abspath(a.live)
+    elif os.path.isdir(STATE+'/live'): os.environ.setdefault('WIVRN_SIM_LIVE', STATE+'/live')
     if a.record:
         f = os.path.join(a.videos, time.strftime('%Y-%m-%d-%H%M%S')); os.makedirs(f); os.environ['WIVRN_SIM_RECORD'] = f; print('videos:', f)
         open(f+'/README.txt', 'w').write('Recorded from the simulated headset (WiVRn Piano, tools/sim). "made-up-room": everything in it is invented, fine to show to others.\n"REAL-SCAN": the blue paint is a scan of a real home. Do not publish those.\n')
     if a.camera:
         import json, feed
         for c in a.camera.split(','): feed.flaws(c)
-        for c in a.camera.split(','):
-            rows = [json.loads(sp.run([sys.executable, __file__, '--trial', c, str(k+1), 'camera'], stdout=sp.PIPE, text=True, timeout=240).stdout.strip().splitlines()[-1]) for k in range(a.runs)]
-            for r in rows: print(json.dumps(r), flush=True)
+        specs = a.camera.split(','); show = Progress(len(specs)*a.runs)
+        for c in specs:
+            rows = []
+            for k in range(a.seed, a.seed+a.runs):
+                what = f'scan and find a room, {c} picture, run {k}'; show.start(what)
+                try: r = json.loads(sp.run([sys.executable, __file__, '--trial', c, str(k), 'camera'], stdout=sp.PIPE, text=True, timeout=240).stdout.strip().splitlines()[-1])
+                except (sp.TimeoutExpired, ValueError, IndexError) as e: r = dict(camera=c, seed=k, failed=type(e).__name__)
+                rows.append(r); show.done(what, 'failed' not in r); print(json.dumps(r), flush=True)
             ok = [r for r in rows if r.get('found_mm') is not None]; print(f'{c}: found {len(ok)} of {len(rows)}'+''.join(f', {k} {np.median([r[k] for r in ok]):g}' for k in ('pictures_a_second', 'median_mm', 'p90_mm', 'detail_error_px', 'found_mm', 'found_degrees') if ok), flush=True)
         sys.exit()
     names = a.names or list(TESTS); bad = [n for n in names if n not in TESTS]
     if bad: sys.exit(f'no such test: {bad}')
-    lock = threading.Lock(); todo = list(names); failed = []; T = time.time()
+    lock = threading.Lock(); todo = list(names); failed = []; T = time.time(); show = Progress(len(names))
     def worker():
         while True:
             with lock:
                 if not todo: return
                 n = todo.pop(0)
-            t = time.time()
+            t = time.time(); show.start(n.replace('_', ' '))
             try: p = sp.run([sys.executable, __file__, '--one', n], stdout=sp.PIPE, stderr=sp.STDOUT, text=True, timeout=240); out, code = p.stdout, p.returncode
             except sp.TimeoutExpired as e: out, code = (e.stdout or b'').decode()+'  FAILED: took longer than 4 minutes\n', 1
+            show.done(n.replace('_', ' '), not code)
             with lock: print(f'{"FAILED" if code else "passed"} {n} ({time.time()-t:.0f} s)\n{out}', flush=True); code and failed.append(n)
     w = [threading.Thread(target=worker) for _ in range(a.j)]; [x.start() for x in w]; [x.join() for x in w]
     print(f'{len(names)-len(failed)} of {len(names)} tests passed in {time.time()-T:.0f} s'+(f'; failed: {", ".join(sorted(failed))}' if failed else '')); sys.exit(bool(failed))

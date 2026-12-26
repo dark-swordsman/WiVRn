@@ -17,7 +17,10 @@ Needs a graphics card with Vulkan, Python with numpy, opencv and cupy (the envir
 |---|---|
 | `-j 4` | how many tests at the same time (3). Each starts its own headset |
 | `--record` | videos of what the headset shows and of the room from outside, in a new folder in `/data/Videos/WiVRn-Piano-sim` (`--videos` for another place) |
-| `--live FOLDER` | keeps `first-person.jpg` and `external.jpg` up to date there. The file `rate` next to that folder says how many a second, 1 to 30 |
+| `--live FOLDER` | keeps `first-person.jpg` and `external.jpg` up to date there. The file `rate` next to that folder says how many a second, 1 to 30. Without the option: `~/.local/state/work-view/live`, if that exists; `--live off` for none |
+| `--camera real` | instead of the tests: scans and finds the made-up room with a flawed camera picture, see below |
+
+With `WORK_VIEW_NAME=<name>` set, the progress is in `~/.local/state/work-view/tests/<name>.json`: passed, failed, total, and the test that is running.
 
 Videos called `made-up-room` show nothing real. Those called `REAL-SCAN` contain a scan of a real home: don't publish them.
 
