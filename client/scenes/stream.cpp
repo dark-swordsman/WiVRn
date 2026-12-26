@@ -40,6 +40,7 @@
 #include "spdlog/spdlog.h"
 #include "utils/i18n.h"
 #include "utils/named_thread.h"
+#include "recording_limit.h"
 #include "utils/pc_property.h"
 #include "utils/ranges.h"
 #include "wivrn_packets.h"
@@ -605,6 +606,12 @@ void scenes::stream::on_unfocused()
 {
 	marking.reset();
 	close_tool();
+	// The stream ended: keep what was recorded
+	if (scan and scan->started and not scan->find)
+	{
+		spdlog::info("scanrec stop");
+		scan.reset();
+	}
 	cancel_scan();
 	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
@@ -1571,7 +1578,7 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->automatic ? 20 : scan->find ? 60 : 3600; // a recording ends when A is pressed
+		const int64_t seconds = scan->automatic ? 20 : scan->find ? 60 : recording_limit::seconds();
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
@@ -1616,11 +1623,15 @@ bool scenes::stream::update_scan(XrTime now)
 		spdlog::info("scanrec stop {}", now + boot_clock_offset());
 		if (scan->automatic)
 			show_toast(_("Your room was not found. \"Find my room\" in the WiVRn window tries again"));
-		else if (scan->jumped)
+		// Messages are only visible while the window is closed
+		const bool message = scan->jumped or (not scan->find and not stop);
+		if (scan->jumped)
 			show_toast("The headset moved its coordinates during the recording: record again", true);
+		else if (message)
+			show_toast(fmt::format("The recording ended after {} minutes, the longest possible. It is kept", recording_limit::minutes), true);
 		scan.reset();
 		buzz(1);
-		next_gui_status = after;
+		next_gui_status = message ? stream_tab::hidden : after;
 		return false;
 	}
 	if (now >= scan->begin and not scan->started)
@@ -1628,7 +1639,14 @@ bool scenes::stream::update_scan(XrTime now)
 		scan->started = true;
 		buzz(0.7);
 	}
-	return now < scan->begin;
+	const bool warn = not scan->find and recording_limit::warn(now, scan->end);
+	if (warn and not scan->warned)
+	{
+		scan->warned = true;
+		spdlog::info("The recording ends in {} seconds", recording_limit::warning);
+		buzz(0.5);
+	}
+	return now < scan->begin or warn;
 }
 
 std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream::get_box_uniforms(

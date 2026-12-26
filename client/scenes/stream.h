@@ -233,6 +233,7 @@ private:
 		stream_tab back = stream_tab::settings; // where to go afterwards
 		bool fov_logged = false;
 		bool painting = false;
+		bool warned = false; // that the time is nearly over
 		uint32_t frame = 0; // drawn in the picture, so the PC knows which head position belongs to it
 	};
 	std::optional<scan_recording> scan;
