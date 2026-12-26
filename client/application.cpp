@@ -18,6 +18,7 @@
  */
 
 #include "application.h"
+#include "stage_changes.h"
 
 #include "openxr/openxr.h"
 #include "scene.h"
@@ -2185,6 +2186,7 @@ void application::poll_events()
 			}
 			break;
 			case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING:
+				on_reference_space_change(e.space_changed_pending);
 				break;
 			case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
 				if (e.state_changed.session == xr_session)

@@ -155,7 +155,8 @@ config_field box_field(const char * key, float & (*member)(passthrough_box &))
 {
 	return {
 	        .save = [key, member](std::ostream & json, const configuration & c) {
-		        passthrough_box box = c.box;
+		        const named_box * piano = c.boxes.piano();
+		        passthrough_box box = piano ? piano->box : passthrough_box{};
 		        const float value = member(box);
 		        // inf and nan are not valid json
 		        if (std::isfinite(value))
@@ -355,6 +356,14 @@ const std::vector<config_field> & configuration::config_fields()
 	        box_field("box_below", [](passthrough_box & b) -> float & { return b.below; }),
 	        box_field("box_front", [](passthrough_box & b) -> float & { return b.front; }),
 	        box_field("box_sides", [](passthrough_box & b) -> float & { return b.sides; }),
+	        // after the fields of the single box
+	        {
+	                .save = [](std::ostream & json, const configuration & c) { c.boxes.save(json); },
+	                .load = [](simdjson::dom::element root, configuration & c) {
+		                c.boxes.load(root);
+		                c.boxes.load_single(c.box); },
+	        },
+	        scalar("find_room_auto", &configuration::find_room_auto),
 	        scalar("scan_rate", &configuration::scan_rate),
 	        scalar("scan_size", &configuration::scan_size),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),

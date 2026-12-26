@@ -19,7 +19,7 @@
 
 #pragma once
 
-#include "passthrough_box.h"
+#include "box_set.h"
 #include "wivrn_discover.h"
 #include "wivrn_packets.h"
 
@@ -83,9 +83,13 @@ public:
 	bool passthrough_boundary_enabled = false;
 	bool mic_unprocessed_audio = false;
 
-	// passthrough box, the geometry is in stage space
+	// passthrough boxes, the geometry is in stage space
 	bool box_enabled = false;
+	box_set boxes;
+	// The only box of piano11 and before. Still written, from the piano box, so that going back to it works
 	passthrough_box box;
+	// look for the saved room when the stream starts, and suggest it when the coordinates moved
+	bool find_room_auto = true;
 	// frames per second used for the scan
 	uint32_t scan_rate = 10;
 	// the pictures are shrunk this many times per side

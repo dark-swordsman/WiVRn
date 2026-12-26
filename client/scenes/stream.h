@@ -35,6 +35,7 @@
 #include "wivrn_client.h"
 #include "wivrn_packets.h"
 #include "xr/space.h"
+#include <map>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -208,6 +209,8 @@ private:
 		step current = step::front_first;
 		std::array<glm::vec3, 3> points{};
 		::passthrough_box box;
+		::passthrough_box margins = box;
+		bool add = false; // a new box, otherwise the selected one gets a new place
 		// Buttons held when entering a step are ignored until they are released
 		bool ok_held = true;
 		bool cancel_held = true;
@@ -224,14 +227,27 @@ private:
 		bool cancel_held = true;
 		bool ok_held = true;
 		bool find = false; // short recording, to find the saved room
+		bool automatic = false; // started without the user asking
+		bool jumped = false; // the headset moved its coordinates during the recording
+		uint32_t stage_changes = 0;
+		stream_tab back = stream_tab::settings; // where to go afterwards
 		bool fov_logged = false;
 		bool painting = false;
+		bool warned = false; // that the time is nearly over
 		uint32_t frame = 0; // drawn in the picture, so the PC knows which head position belongs to it
 	};
 	std::optional<scan_recording> scan;
 	std::optional<scan_paint> paint;
 	// Identifies the last "Find my room": the PC answers with this number and the position of the box
 	int64_t pending_room = 0;
+	int64_t pending_save = 0; // the same for "Save as my room"
+	void check_saved_room();
+	// Boxes shared with other programs on the PC, through its room service
+	std::string shared_boxes; // what the PC was told last
+	XrTime shared_time = 0;
+	int64_t pending_things = 0; // waiting for its rectangles
+	void share_boxes(XrTime now);
+	uint32_t pending_stage = 0; // stage_changes at that time: an answer in older coordinates is worthless
 
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings
 	struct room_tool
@@ -246,6 +262,8 @@ private:
 		bool painting = false;
 		scan_paint::offset moved; // kind::room
 		int point = 1;
+		int confirm = 0; // this point was touched far from its saved place: ask once
+		std::string message;
 		float scroll = 0;
 		::passthrough_box box;
 		bool ok_held = true;
@@ -253,15 +271,23 @@ private:
 		std::optional<std::pair<glm::vec3, glm::quat>> grab; // last controller position while A is held
 	};
 	std::optional<room_tool> tool;
+	// Where check points were touched, until the headset moves its coordinates
+	std::map<int, glm::vec3> touched_points;
+	uint32_t touched_stage = 0;
+	std::vector<scan_paint::cell> point_marks();
+	void gui_check_points(bool ok, std::optional<glm::vec3> tip);
 	void close_tool();
 	void gui_room_tool(XrTime predicted_display_time, float predicted_display_period);
 	void log_box() const;
 	void check_found_room();
 	void cancel_scan();
+	void start_scan(bool find, bool automatic);
+	void update_auto_find(XrTime predicted_display_time);
+	void show_toast(std::string text, bool longer = false);
 	// Returns false when nothing must be drawn, to keep the picture clean
 	bool update_scan(XrTime predicted_display_time);
 
-	std::array<::passthrough_box::uniform, view_count> get_box_uniforms(
+	std::array<::passthrough_box::uniforms, view_count> get_box_uniforms(
 	        std::array<XrPosef, view_count> & pose, // changed while scanning: the picture then follows the head
 	        std::array<XrFovf, view_count> & fov,
 	        XrTime display_time);

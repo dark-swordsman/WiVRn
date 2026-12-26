@@ -857,28 +857,174 @@ void settings_passthrough_box(const settings_context & ctx)
 {
 	auto & config = ctx.config;
 	auto & default_config = ctx.default_config;
+	auto & set = config.boxes;
+	named_box * const box = set.current();
 	std::vector<setting> list;
-	const auto marked = [&config] { return config.box.valid(); };
-	const std::string mark_first = _("Mark the piano first.");
+	const std::string mark_first = _("Mark a box first.");
+	const auto marked = [box] { return box != nullptr; };
+	const auto names = [](const auto & things) {
+		std::vector<std::string> res;
+		for (const auto & x: things)
+			res.push_back(x.name);
+		return res;
+	};
+	// Asked twice, there is no way back
+	static double remove_pressed = -10;
+	static int remove_what = 0;
+	const auto remove = [](int what, const std::string & label, std::function<void()> action) {
+		const bool sure = remove_what == what and ImGui::GetTime() - remove_pressed < 4;
+		return std::pair{sure ? _("Press again to remove") : label, std::function<void()>([=] {
+			                 remove_what = what;
+			                 remove_pressed = sure ? -10 : ImGui::GetTime();
+			                 if (sure)
+				                 action();
+		                 })};
+	};
 
 	list.push_back({
 	        .id = "##box_enabled",
-	        .label = _("Show the box"),
-	        .description = _("Shows the real room inside a box around your piano. Uses some headset power while enabled."),
+	        .label = _("Show the boxes"),
+	        .description = _("Shows the real room inside boxes around your piano, desk or other things. Uses some headset power while enabled."),
 	        .ui = ui_kind::toggle,
-	        .get_bool = [&config] { return config.box_enabled and config.box.valid(); },
+	        .get_bool = [&config, box] { return config.box_enabled and box; },
 	        .set_bool = [&config](bool v) { config.box_enabled = v; config.save(); },
 	        .enabled = marked,
 	        .disabled_tooltip = mark_first,
 	});
 
+	const auto status = pc_recorder_status();
+	list.push_back({
+	        .id = "##box_find",
+	        .label = _("Find my room"),
+	        .description = _("Moves the boxes back when they are in the wrong place. Look around until the controllers buzz. Needs a saved room and the recorder on the PC."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Find"),
+	        .on_click = [&ctx] { ctx.start_scan_recording(true); },
+	        .enabled = [&status] { return status.has_value(); },
+	        .disabled_tooltip = _("The recorder on the PC is not running."),
+	});
+	list.push_back({
+	        .id = "##box_find_auto",
+	        .label = _("Find my room automatically"),
+	        .description = _("Looks for the saved room once when the first stream starts, and tells you when it may have moved later on."),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [&config] { return config.find_room_auto; },
+	        .set_bool = [&config](bool v) { config.find_room_auto = v; config.save(); },
+	        .default_bool = default_config.find_room_auto,
+	});
+
+	// Layouts
+	const bool layouts_full = set.layouts.size() >= box_set::max_layouts;
+	set.layout(); // there is always one
+	list.push_back({
+	        .id = "##box_layout",
+	        .label = _("Layout"),
+	        .description = _("A set of boxes. Only the boxes of the chosen one are shown."),
+	        .ui = ui_kind::combo,
+	        .get_int = [&set] { return int(set.active); },
+	        .set_int = [&config, &set](int v) { set.active = v; set.selected = 0; config.save(); },
+	        .options = [&] { return names(set.layouts); },
+	        .title = _("Layout"),
+	});
+	list.push_back({
+	        .id = "##box_layout_add",
+	        .label = _("New layout"),
+	        .description = _("Starts as a copy of this one."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Copy to a new layout"),
+	        .on_click = [&config, &set] { set.add_layout(); config.save(); },
+	        .enabled = [layouts_full] { return not layouts_full; },
+	        .disabled_tooltip = fmt::format(_F("At most {} layouts."), box_set::max_layouts),
+	});
+	if (set.layouts.size() > 1)
+	{
+		auto [label, action] = remove(1, _("Remove this layout"), [&config, &set] { set.remove_layout(); config.save(); });
+		list.push_back({
+		        .id = "##box_layout_remove",
+		        .label = _("Remove layout"),
+		        .description = _("Also removes the boxes in it. Other layouts keep theirs."),
+		        .ui = ui_kind::button,
+		        .button_label = label,
+		        .on_click = action,
+		});
+	}
+	const bool full = set.boxes().size() >= box_set::max_boxes;
+	list.push_back({
+	        .id = "##box_add",
+	        .label = _("New box"),
+	        .description = _("Touch three corners of something with the right controller."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Mark a new box"),
+	        .on_click = [&ctx] { ctx.enter_box_marking(true); },
+	        .enabled = [full] { return not full; },
+	        .disabled_tooltip = fmt::format(_F("At most {} boxes in a layout."), box_set::max_boxes),
+	});
+
+	if (ctx.add_shared_boxes and status)
+		list.push_back({
+		        .id = "##box_shared",
+		        .label = _("Boxes from the PC"),
+		        .description = _("Adds the rectangles that were named on the PC, such as monitors. Boxes with the same name stay as they are."),
+		        .ui = ui_kind::button,
+		        .button_label = _("Add"),
+		        .on_click = ctx.add_shared_boxes,
+		        .enabled = [&set, full] { return set.place_valid and not full; },
+		        .disabled_tooltip = full ? fmt::format(_F("At most {} boxes in a layout."), box_set::max_boxes) : _("Use Find my room first."),
+		});
+
+	ui::page_header(_("Passthrough boxes"), _("See your real piano, desk or other things while in VR."));
+	render_settings(ctx, "##passthrough_box", list);
+	// A layout or box may be gone now: show the rest from the next frame on
+	if (not box or set.current() != box)
+		return;
+	list.clear();
+
+	list.push_back({
+	        .id = "##box_select",
+	        .label = _("Box"),
+	        .description = _("The box to change. It has green edges while this page is open."),
+	        .ui = ui_kind::combo,
+	        .get_int = [&set] { return int(set.selected); },
+	        .set_int = [&set](int v) { set.selected = v; },
+	        .options = [&] { return names(set.boxes()); },
+	        .title = _("Box"),
+	});
+	const std::vector<std::string> common{_("Piano"), _("Desk"), _("Table"), _("Keyboard"), _("Monitor"), _("Couch"), _("Chair"), _("Shelf"), _("Door"), _("Window"), _("Drink"), _("Box")};
+	std::vector<std::string> choices{box->name};
+	for (const auto & name: common)
+		if (auto n = set.free_name(name, box); n != box->name)
+			choices.push_back(n);
+	list.push_back({
+	        .id = "##box_name",
+	        .label = _("Name"),
+	        .ui = ui_kind::combo,
+	        .get_int = [] { return 0; },
+	        .set_int = [&config, box, &choices](int v) { box->name = choices[v]; config.save(); },
+	        .options = [&choices] { return choices; },
+	        .title = _("Name"),
+	});
+	list.push_back({
+	        .id = "##box_on",
+	        .label = _("Show this box"),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [box] { return box->enabled; },
+	        .set_bool = [&config, box](bool v) { box->enabled = v; config.save(); },
+	});
+	list.push_back({
+	        .id = "##box_one_sided",
+	        .label = _("Only from the front"),
+	        .description = _("Hides the box while you are behind it. The front is the edge you marked first."),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [box] { return box->one_sided; },
+	        .set_bool = [&config, box](bool v) { box->one_sided = v; config.save(); },
+	});
 	list.push_back({
 	        .id = "##box_mark",
 	        .label = _("Position"),
-	        .description = _("Touch three corners of the keyboard with the right controller. Do it again if the box is no longer in the right place."),
+	        .description = _("Touch three corners with the right controller. Do it again if the box is no longer in the right place."),
 	        .ui = ui_kind::button,
-	        .button_label = _("Mark the piano"),
-	        .on_click = ctx.enter_box_marking,
+	        .button_label = _("Mark it again"),
+	        .on_click = [&ctx] { ctx.enter_box_marking(false); },
 	});
 
 	const auto margin = [&](const char * id, std::string label, std::string description, float passthrough_box::* member, int min, int max) {
@@ -887,23 +1033,30 @@ void settings_passthrough_box(const settings_context & ctx)
 		        .label = std::move(label),
 		        .description = std::move(description),
 		        .ui = ui_kind::slider,
-		        .get_int = [&config, member] { return int(std::lround(config.box.*member * 100)); },
-		        .set_int = [&config, member](int v) { config.box.*member = v / 100.f; config.save(); },
+		        .get_int = [box, member] { return int(std::lround(box->box.*member * 100)); },
+		        .set_int = [&config, box, member](int v) { box->box.*member = v / 100.f; config.save(); },
 		        .v_min = min,
 		        .v_max = max,
 		        .fmt = "%d cm",
-		        .default_int = int(std::lround(default_config.box.*member * 100)),
-		        .enabled = marked,
-		        .disabled_tooltip = mark_first,
+		        .default_int = int(std::lround(passthrough_box{}.*member * 100)),
 		});
 	};
-	margin("##box_above", _("Space above the keys"), _("Make room for your hands."), &passthrough_box::above, 0, 100);
+	margin("##box_above", _("Space above"), _("Make room for your hands."), &passthrough_box::above, 0, 100);
 	margin("##box_front", _("Space in front"), _("Towards you, for your wrists."), &passthrough_box::front, 0, 60);
 	margin("##box_sides", _("Space on the sides"), _("Added on the left and on the right."), &passthrough_box::sides, 0, 50);
 	margin("##box_below", _("Space below"), _("Below the marked corners."), &passthrough_box::below, 0, 100);
 
-	ui::page_header(_("Piano box"), _("See your real piano while in VR."));
-	render_settings(ctx, "##passthrough_box", list);
+	// Last: it invalidates the box
+	auto [label, action] = remove(2, _("Remove this box"), [&config, &set] { set.remove_current(); config.save(); });
+	list.push_back({
+	        .id = "##box_remove",
+	        .label = _("Remove box"),
+	        .ui = ui_kind::button,
+	        .button_label = label,
+	        .on_click = action,
+	});
+	ui::page_header(box->name, "");
+	render_settings(ctx, "##passthrough_box_one", list);
 }
 
 // The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds
@@ -958,13 +1111,13 @@ void settings_debug(const settings_context & ctx)
 	        .ui = ui_kind::button,
 	        .button_label = "Fine-tune",
 	        .on_click = ctx.fine_tune,
-	        .enabled = [&config] { return config.box.valid(); },
-	        .disabled_tooltip = "Mark the piano first.",
+	        .enabled = [&config] { return config.boxes.current() != nullptr; },
+	        .disabled_tooltip = "Mark a box first.",
 	});
 	list.push_back({
 	        .id = "##scan_points",
 	        .label = "Check points",
-	        .description = "Touch the same corners after every Find my room. Shows how far each one is from the first time.",
+	        .description = "Touch the same corners after every Find my room. Choose the number with the right stick. Saved points are drawn in the room with their number, and it shows how far you are from the first time.",
 	        .ui = ui_kind::button,
 	        .button_label = "Touch points",
 	        .on_click = ctx.check_points,
@@ -977,7 +1130,7 @@ void settings_debug(const settings_context & ctx)
 	        .ui = ui_kind::button,
 	        .button_label = "Save",
 	        .on_click = ctx.save_scanned_room,
-	        .enabled = [&status, &config] { return status.has_value() and config.box.valid(); },
+	        .enabled = [&status, &config] { return status.has_value() and config.boxes.piano(); },
 	        .disabled_tooltip = "Needs the PC recorder and a marked piano.",
 	});
 	list.push_back({

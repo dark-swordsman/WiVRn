@@ -319,6 +319,7 @@ void scenes::stream::tracking()
 	// pose in it therefore reports that pose offset up by +offset, i.e. increases perceived
 	// height.
 	auto make_height_offset_space = [&](float offset) {
+		spdlog::info("scanheight {:.4f}", offset); // for the recorder on the PC
 		return session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
 	};
 	float applied_height_offset = config.get_height_offset();

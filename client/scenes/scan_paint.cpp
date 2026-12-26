@@ -176,7 +176,7 @@ scan_paint::scan_paint(vk::raii::Device & device, const std::vector<vk::Image> &
 
 	cells = buffer_allocation(
 	        device,
-	        vk::BufferCreateInfo{.size = max_cells * sizeof(cell), .usage = vk::BufferUsageFlagBits::eVertexBuffer, .sharingMode = vk::SharingMode::eExclusive},
+	        vk::BufferCreateInfo{.size = (max_cells + max_marks) * sizeof(cell), .usage = vk::BufferUsageFlagBits::eVertexBuffer, .sharingMode = vk::SharingMode::eExclusive},
 	        VmaAllocationCreateInfo{.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT});
 }
 
@@ -191,6 +191,7 @@ void scan_paint::start()
 	cell_count = 0;
 	index.clear();
 	received.clear();
+	points.clear();
 	quit = false;
 	receiver = std::thread(&scan_paint::receive, this);
 }
@@ -200,6 +201,12 @@ void scan_paint::stop()
 	quit = true;
 	if (receiver.joinable())
 		receiver.join();
+}
+
+std::map<int, glm::vec3> scan_paint::saved_points()
+{
+	std::lock_guard lock(mutex);
+	return points;
 }
 
 void scan_paint::receive()
@@ -229,7 +236,13 @@ void scan_paint::receive()
 				const size_t whole = filled / sizeof(cell);
 				{
 					std::lock_guard lock(mutex);
-					received.insert(received.end(), buffer.begin(), buffer.begin() + whole);
+					for (const cell & c: std::span(buffer).first(whole))
+					{
+						if (c.quality >= first_point_kind)
+							points[(c.quality - first_point_kind) / 4] = glm::vec3(c.x, c.y, c.z) / 1000.f;
+						else
+							received.push_back(c);
+					}
 				}
 				filled -= whole * sizeof(cell);
 				std::memmove(buffer.data(), buffer.data() + whole, filled);
@@ -241,8 +254,9 @@ void scan_paint::receive()
 	}
 }
 
-void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved)
+void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrExtent2Di, view_count> & size, const offset & moved, std::span<const cell> marks)
 {
+	marks = marks.first(std::min(marks.size(), max_marks));
 	{
 		// An earlier frame may still be reading the buffer: at worst it sees a new quality early
 		std::lock_guard lock(mutex);
@@ -259,8 +273,9 @@ void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const
 			}
 		}
 		received.clear();
+		std::ranges::copy(marks, out + max_cells);
 	}
-	if (cell_count == 0)
+	if (cell_count == 0 and marks.empty())
 		return;
 
 	for (uint32_t view = 0; view < view_count; ++view)
@@ -295,7 +310,10 @@ void scan_paint::draw(vk::raii::CommandBuffer & command_buffer, int image, const
 		command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline);
 		command_buffer.pushConstants<push_constants>(*layout, vk::ShaderStageFlagBits::eVertex, 0, pc);
 		command_buffer.bindVertexBuffers(0, vk::Buffer(cells), vk::DeviceSize(0));
-		command_buffer.draw(4, cell_count, 0, 0);
+		if (cell_count)
+			command_buffer.draw(4, cell_count, 0, 0);
+		if (not marks.empty())
+			command_buffer.draw(4, marks.size(), 0, max_cells);
 		command_buffer.endRenderPass();
 	}
 }

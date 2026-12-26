@@ -18,6 +18,7 @@
  */
 
 #include "stream.h"
+#include "stage_changes.h"
 
 #include "application.h"
 #include "configuration.h"
@@ -418,25 +419,36 @@ void scenes::stream::gui_settings(float)
 		                .pitch = config.override_foveation_pitch,
 		                .distance = config.override_foveation_distance,
 		        }); },
-	        .enter_box_marking = [this] {
-		        marking = box_marking{.box = application::get_config().box};
+	        .enter_box_marking = [this](bool add) {
+		        const auto * b = application::get_config().boxes.current();
+		        marking = box_marking{.box = b and not add ? b->box : passthrough_box{}, .add = add or not b};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .start_scan_recording = [this](bool find) {
-		        scan = scan_recording{.find = find};
-		        next_gui_status = stream_tab::foveation_settings; },
+		        start_scan(find, false); },
+	        .add_shared_boxes = [this] {
+		        pending_things = time(nullptr);
+		        spdlog::info("scanthings get {}", pending_things); },
 	        .check_points = [this] {
-		        tool = room_tool{.what = room_tool::kind::points, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::points};
+		        spdlog::info("scanpoints start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .fine_tune = [this] {
-		        tool = room_tool{.what = room_tool::kind::box, .box = application::get_config().box};
-		        next_gui_status = stream_tab::foveation_settings; },
+		        if (const auto * b = application::get_config().boxes.current())
+		        {
+			        tool = room_tool{.what = room_tool::kind::box, .box = b->box};
+			        next_gui_status = stream_tab::foveation_settings;
+		        } },
 	        .show_room = [this] {
-		        tool = room_tool{.what = room_tool::kind::room, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::room};
+		        if (const auto * b = application::get_config().boxes.current())
+			        tool->box = b->box;
 		        spdlog::info("scanview start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .save_scanned_room = [this] {
 		        log_box();
-		        spdlog::info("scanroom save"); },
+		        pending_save = time(nullptr);
+		        pending_stage = stage_changes;
+		        spdlog::info("scanroom save {}", pending_save); },
 	};
 
 	switch (current_settings_page)
@@ -583,11 +595,13 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 		ImGui::TextUnformatted(_S("Press B to cancel"));
 	};
 
+	const auto * selected = application::get_config().boxes.current();
+	const bool keys = not selected or (selected->piano and not m.add);
 	bool too_small = false;
 	switch (m.current)
 	{
 		case step::front_first:
-			instruction(1, _("Front left corner of the keyboard"));
+			instruction(1, keys ? _("Front left corner of the keyboard") : _("Front left corner, seen from where you will be"));
 			m.box = highlight(tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}));
 			if (ok and tip)
 			{
@@ -597,7 +611,7 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			break;
 
 		case step::front_second:
-			instruction(2, _("Front right corner of the keyboard"));
+			instruction(2, keys ? _("Front right corner of the keyboard") : _("Front right corner, seen from where you will be"));
 			if (tip)
 				m.box = highlight(m.points[0], *tip, *tip);
 			if (ok and tip)
@@ -617,7 +631,7 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			if (ok and tip)
 			{
 				m.points[2] = *tip;
-				const auto box = passthrough_box::from_points(m.points[0], m.points[1], m.points[2], application::get_config().box);
+				const auto box = passthrough_box::from_points(m.points[0], m.points[1], m.points[2], m.margins);
 				if (box.valid())
 				{
 					m.box = box;
@@ -634,14 +648,17 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			m.box.above = std::clamp<float>(m.box.above + speed * application::read_action_float(settings_adjust).value_or(std::pair{0, 0}).second, 0, 1);
 			m.box.front = std::clamp<float>(m.box.front - speed * application::read_action_float(foveation_distance).value_or(std::pair{0, 0}).second, 0, 0.6);
 
-			ImGui::TextUnformatted(fmt::format(_F("Right stick: space above the keys, {:.0f} cm"), m.box.above * 100).c_str());
+			ImGui::TextUnformatted(fmt::format(_F("Right stick: space above, {:.0f} cm"), m.box.above * 100).c_str());
 			ImGui::TextUnformatted(fmt::format(_F("Left stick: space in front, {:.0f} cm"), m.box.front * 100).c_str());
 			ImGui::TextUnformatted(_S("Press A to save or B to cancel"));
 
 			if (ok)
 			{
 				auto & config = application::get_config();
-				config.box = m.box;
+				if (auto * b = config.boxes.current(); b and not m.add)
+					config.boxes.set_box(*b, m.box);
+				else
+					config.boxes.add(config.boxes.boxes().empty() ? _("Piano") : _("Box"), m.box);
 				config.box_enabled = true;
 				config.save();
 				spdlog::info("Passthrough box saved: origin ({}, {}, {}), yaw {}, size {}x{}", m.box.origin.x, m.box.origin.y, m.box.origin.z, m.box.yaw, m.box.width, m.box.depth);
@@ -659,6 +676,62 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 	// marking is reset when the gui status changes
 	if (cancel)
 		next_gui_status = stream_tab::settings;
+}
+
+void scenes::stream::gui_check_points(bool ok, std::optional<glm::vec3> tip)
+{
+	auto & t = *tool;
+	if (touched_stage != stage_changes)
+	{
+		touched_points.clear();
+		touched_stage = stage_changes;
+	}
+	const auto saved = paint ? paint->saved_points() : std::map<int, glm::vec3>{};
+	const auto known = [&](int n) -> std::optional<glm::vec3> {
+		if (auto it = saved.find(n); it != saved.end())
+			return it->second;
+		if (auto it = touched_points.find(n); it != touched_points.end())
+			return it->second;
+		return std::nullopt;
+	};
+
+	// The number is the first thing to see: it was easy to touch every corner as point 1
+	const ImVec4 green{0.1, 1, 0.25, 1}, blue{0.3, 0.7, 1, 1}, grey{0.5, 0.5, 0.5, 1};
+	ImGui::TextColored(green, "Point %d", t.point);
+	ImGui::SameLine();
+	ImGui::Text("  Push the right stick up or down for another number");
+	for (int n = 1; n <= 20; ++n)
+	{
+		if (n > 1)
+			ImGui::SameLine();
+		if (n == t.point)
+			ImGui::TextColored(green, "[%d]", n);
+		else
+			ImGui::TextColored(known(n) ? blue : grey, "%d", n);
+	}
+	ImGui::Text(known(t.point) ? "Touch the same corner again with the front tip of the right controller, then press A" : "New point: touch a corner with the front tip of the right controller, then press A");
+	ImGui::TextUnformatted("B: done. Blue: saved. Green: this one. Orange: touched now");
+	ImGui::TextUnformatted(t.message.empty() ? wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str() : t.message.c_str());
+
+	if (not ok or not tip)
+		return;
+
+	const auto buzz = [this](float strength, XrDuration duration) {
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, duration, 0, strength);
+	};
+	const auto place = known(t.point);
+	if (const float away = place ? glm::distance(*place, *tip) : 0; away > 0.3f and t.confirm != t.point)
+	{
+		t.confirm = t.point;
+		t.message = fmt::format("Not saved: that is {:.0f} cm from point {}.\nChoose another number, or press A again to save it anyway", away * 100, t.point);
+		buzz(1, 400'000'000);
+		return;
+	}
+	t.confirm = 0;
+	t.message.clear();
+	touched_points[t.point] = *tip;
+	spdlog::info("scanpoint {} {:.5f} {:.5f} {:.5f}", t.point, tip->x, tip->y, tip->z);
+	buzz(0.7, 50'000'000);
 }
 
 void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicted_display_period)
@@ -689,6 +762,8 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		if (std::abs(stick) > 0.7f and t.scroll == 0)
 		{
 			t.point = std::clamp(t.point + (stick > 0 ? 1 : -1), 1, 20);
+			t.confirm = 0;
+			t.message.clear();
 			t.scroll = 1;
 		}
 		else if (std::abs(stick) < 0.3f)
@@ -696,15 +771,7 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 
 		const glm::vec3 p = tip.value_or(glm::vec3{0, -10, 0});
 		t.box = passthrough_box::from_points(p - glm::vec3{0.005, 0, 0}, p + glm::vec3{0.005, 0, 0}, p - glm::vec3{0, 0, 0.01}, {.above = 0.005, .below = 0.005, .front = 0, .sides = 0});
-		ImGui::Text("Point %d", t.point);
-		ImGui::TextUnformatted("Touch it with the front tip of the right controller, then press A");
-		ImGui::TextUnformatted("Right stick: choose the point. B: done");
-		ImGui::TextUnformatted(wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str());
-		if (ok and tip)
-		{
-			spdlog::info("scanpoint {} {:.5f} {:.5f} {:.5f}", t.point, tip->x, tip->y, tip->z);
-			application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 50'000'000, 0, 0.7);
-		}
+		gui_check_points(ok, tip);
 	}
 	else
 	{
@@ -737,7 +804,9 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		else
 			t.grab.reset();
 
-		const auto & old = application::get_config().box;
+		auto & config = application::get_config();
+		auto * selected = config.boxes.current(); // may be missing for kind::room
+		const passthrough_box old = selected ? selected->box : t.box;
 		const glm::vec3 d = t.box.origin - old.origin;
 		if (t.what == room_tool::kind::room)
 		{
@@ -753,13 +822,15 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		{
 			if (t.what == room_tool::kind::room and (glm::length(t.moved.shift) > 0.0005f or std::abs(t.moved.yaw) > 0.0002f))
 				spdlog::info("scanshift {:.6f} {:.5f} {:.5f} {:.5f}", t.moved.yaw, t.moved.shift.x, t.moved.shift.y, t.moved.shift.z);
-			if (glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f)
-			{
+			const bool changed = glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f;
+			// The PC looks for patterns in the corrections of the box it knows
+			if (selected and selected->piano and changed)
 				spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", old.origin.x, old.origin.y, old.origin.z, old.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
-				auto & config = application::get_config();
-				config.box = t.box;
-				config.save();
-			}
+			if (t.what == room_tool::kind::room)
+				config.boxes.moved_by_hand({t.moved.yaw, t.moved.shift});
+			else if (selected and changed)
+				config.boxes.set_box(*selected, t.box);
+			config.save();
 		}
 	}
 	ImGui::PopFont();
@@ -867,6 +938,8 @@ void scenes::stream::gui_toasts()
 void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicted_display_period)
 {
 	check_found_room();
+	update_auto_find(predicted_display_time);
+	share_boxes(predicted_display_time);
 
 	if (auto new_status = next_gui_status.load(); new_status != gui_status)
 	{
@@ -889,7 +962,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			}
 		}
 
-		stored_gui_status = gui_status;
+		// Marking, recording and the tools borrow foveation_settings: the menu must not open there next time
+		stored_gui_status = gui_status == stream_tab::foveation_settings ? stream_tab::settings : gui_status.load();
 		gui_status = new_status;
 
 		// The window was closed while marking the box: forget the new corners
@@ -1162,15 +1236,21 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			break;
 
 		case stream_tab::foveation_settings:
-			if (scan)
+			if (scan and scan->started)
 			{
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
-				ImGui::Text("Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
+				ImGui::TextUnformatted("The recording ends by itself in one minute, and is kept");
+				ImGui::PopFont();
+			}
+			else if (scan)
+			{
+				ImGui::PushFont(nullptr, constants::gui::font_size_large);
+				ImGui::Text(scan->find ? "Finding your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
 					ImGui::TextUnformatted("Look around until the controllers buzz");
 				else
-					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better. Press A when the whole room is done");
-				ImGui::TextUnformatted("Press B to cancel");
+					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
+				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");
 				ImGui::PopFont();
 			}
 			else if (tool)
@@ -1322,7 +1402,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			settings_item(ICON_FA_PALETTE, _cS("tab label", "Theme"), settings_page::theme);
 			if (system.passthrough_supported() != xr::passthrough_type::none)
 			{
-				settings_item(ICON_FA_CUBE, _("Piano box"), settings_page::passthrough_box);
+				settings_item(ICON_FA_CUBE, _("Boxes"), settings_page::passthrough_box);
 				settings_item(ICON_FA_BUG, "Debug", settings_page::debug);
 			}
 

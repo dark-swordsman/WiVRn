@@ -29,6 +29,8 @@
 #define GLM_FORCE_RADIANS
 
 #include "stream.h"
+#include "auto_find.h"
+#include "stage_changes.h"
 
 #include "application.h"
 #include "audio/audio.h"
@@ -38,6 +40,7 @@
 #include "spdlog/spdlog.h"
 #include "utils/i18n.h"
 #include "utils/named_thread.h"
+#include "recording_limit.h"
 #include "utils/pc_property.h"
 #include "utils/ranges.h"
 #include "wivrn_packets.h"
@@ -459,9 +462,15 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 	return self;
 }
 
+// Kept between streams: the room only has to be found once as long as the app runs
+static auto_find finder;
+// stage_changes that the boxes know about
+static uint32_t boxes_stage = 0;
+
 void scenes::stream::on_focused()
 {
 	gui_status_last_change = instance.now();
+	finder.restart();
 
 	const auto & profile = application::get_hmd_traits().controller_profile;
 	input.emplace(
@@ -597,6 +606,12 @@ void scenes::stream::on_unfocused()
 {
 	marking.reset();
 	close_tool();
+	// The stream ended: keep what was recorded
+	if (scan and scan->started and not scan->find)
+	{
+		spdlog::info("scanrec stop");
+		scan.reset();
+	}
 	cancel_scan();
 	session.set_partial_passthrough(false);
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
@@ -1086,7 +1101,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const float bias = std::lerp(0, constants::stream::dimming_bias, x);
 
 		const auto box = get_box_uniforms(pose, fov, frame_state.predictedDisplayTime);
-		const bool use_box = box[0].dx.w > 0;
+		const bool use_box = box[0].active();
 
 		defoveator->defoveate(command_buffer,
 		                      foveation,
@@ -1096,7 +1111,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		                      box,
 		                      image_index);
 
-		const bool show_room = tool and tool->what == room_tool::kind::room;
+		const bool show_room = tool and tool->what != room_tool::kind::box;
 		if (show_room or (scan and not scan->find))
 		{
 			bool & painting = show_room ? tool->painting : scan->painting;
@@ -1107,7 +1122,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 				painting = true;
 				paint->start();
 			}
-			paint->draw(command_buffer, image_index, pose, fov, extents, show_room ? tool->moved : scan_paint::offset{});
+			std::vector<scan_paint::cell> marks;
+			if (tool and tool->what == room_tool::kind::points)
+				marks = point_marks();
+			paint->draw(command_buffer, image_index, pose, fov, extents, show_room ? tool->moved : scan_paint::offset{}, marks);
 		}
 		else if (paint)
 			paint->stop();
@@ -1325,6 +1343,54 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	query_pool_filled = true;
 }
 
+void scenes::stream::show_toast(std::string text, bool longer)
+{
+	gui_toast.lock()->emplace(std::move(text), longer);
+	gui_status_last_change = instance.now();
+}
+
+void scenes::stream::start_scan(bool find, bool automatic)
+{
+	scan = scan_recording{.find = find, .automatic = automatic, .stage_changes = stage_changes, .back = automatic ? gui_status : stream_tab::settings};
+	next_gui_status = stream_tab::foveation_settings;
+}
+
+void scenes::stream::update_auto_find(XrTime now)
+{
+	const auto & config = application::get_config();
+	const bool idle = state_ == state::streaming and not scan and not tool and not marking and
+	                  not is_gui_interactable() and gui_status != stream_tab::foveation_settings and next_gui_status == gui_status and
+	                  application::get_session_state() == XR_SESSION_STATE_FOCUSED and
+	                  system.passthrough_supported() != xr::passthrough_type::none;
+	auto_find::input in{
+	        .now = now * 1e-9,
+	        .enabled = config.find_room_auto,
+	        .idle = idle,
+	        .pc = auto_find::pc_state::parse(pc_property("debug.roomscan.state"), time(nullptr)),
+	        .pid = getpid(),
+	        .stage_changes = stage_changes,
+	};
+	if (auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now))
+		in.head = head->first;
+
+	switch (finder.update(in))
+	{
+		case auto_find::action::none:
+			break;
+		case auto_find::action::find:
+			spdlog::info("Looking for the saved room");
+			start_scan(true, true);
+			break;
+		case auto_find::action::suggest:
+			spdlog::info("The coordinates may have moved, suggesting to find the room");
+			show_toast(_("Your room may have moved.\nTo find it again, press both thumbsticks and choose \"Find my room\""), true);
+			// Open the window on the right page
+			current_settings_page = settings_page::passthrough_box;
+			stored_gui_status = stream_tab::settings;
+			break;
+	}
+}
+
 static int64_t boot_clock_offset()
 {
 	timespec mono{}, boot{};
@@ -1337,7 +1403,21 @@ void scenes::stream::close_tool()
 {
 	if (tool and tool->what == room_tool::kind::room)
 		spdlog::info("scanview stop");
+	if (tool and tool->what == room_tool::kind::points)
+		spdlog::info("scanpoints stop");
 	tool.reset();
+}
+
+std::vector<scan_paint::cell> scenes::stream::point_marks()
+{
+	using style = scan_paint::point_style;
+	std::vector<scan_paint::cell> res;
+	for (const auto & [number, p]: paint->saved_points())
+		res.push_back(scan_paint::mark(number, p, number == tool->point ? style::selected : style::saved));
+	if (touched_stage == stage_changes)
+		for (const auto & [number, p]: touched_points)
+			res.push_back(scan_paint::mark(number, p, style::touched));
+	return res;
 }
 
 void scenes::stream::cancel_scan()
@@ -1349,23 +1429,71 @@ void scenes::stream::cancel_scan()
 
 void scenes::stream::log_box() const
 {
-	const auto & b = application::get_config().box;
-	if (b.valid())
-		spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+	const auto * piano = application::get_config().boxes.piano();
+	if (not piano)
+		return;
+	const auto & b = piano->box;
+	spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+}
+
+// "<number> <saved room> <yaw> <x> <y> <z>": where the saved room is in our coordinates
+static std::optional<std::pair<std::string, level_pose>> room_place(int64_t wanted)
+{
+	const std::string value = pc_property("debug.roomscan.place");
+	long long id = 0;
+	char room[40]{};
+	level_pose p;
+	if (sscanf(value.c_str(), "%lld %39s %f %f %f %f", &id, room, &p.yaw, &p.shift.x, &p.shift.y, &p.shift.z) != 6 or id != wanted)
+		return std::nullopt;
+	if (not std::isfinite(p.yaw + p.shift.x + p.shift.y + p.shift.z) or glm::length(p.shift) > 100)
+	{
+		spdlog::warn("Ignored a bad place of the room from the PC: {}", value);
+		return std::nullopt;
+	}
+	return std::pair{std::string(room), p};
+}
+
+void scenes::stream::check_saved_room()
+{
+	if (pending_save == 0)
+		return;
+	if (pending_stage != stage_changes)
+		pending_save = 0;
+	else if (auto p = room_place(pending_save))
+	{
+		pending_save = 0;
+		auto & config = application::get_config();
+		config.boxes.room_saved(p->first);
+		shared_boxes.clear();
+		config.save();
+		finder.found();
+		spdlog::info("Saved room {}, {} boxes in this layout", p->first, config.boxes.boxes().size());
+	}
 }
 
 void scenes::stream::check_found_room()
 {
+	if (boxes_stage != stage_changes)
+	{
+		boxes_stage = stage_changes;
+		application::get_config().boxes.coordinates_changed();
+	}
+	check_saved_room();
 	if (pending_room == 0)
 		return;
 
 	// "<number> <x> <y> <z> <yaw> <width> <depth>", written over adb by the recorder on the PC
 	const std::string value = pc_property("debug.roomscan.box");
 	long long id = 0;
-	passthrough_box box = application::get_config().box;
+	passthrough_box box;
 	if (sscanf(value.c_str(), "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
 		return;
 	pending_room = 0;
+	if (pending_stage != stage_changes)
+	{
+		spdlog::warn("Ignored the place of the room: the coordinates have changed since");
+		return;
+	}
 
 	const float sum = box.origin.x + box.origin.y + box.origin.z + box.yaw + box.width + box.depth;
 	if (not std::isfinite(sum) or not box.valid() or glm::length(box.origin) > 50 or box.width > 5 or box.depth > 5)
@@ -1375,20 +1503,69 @@ void scenes::stream::check_found_room()
 	}
 
 	auto & config = application::get_config();
-	config.box = box;
-	config.box_enabled = true;
+	std::string room;
+	std::optional<level_pose> place;
+	if (auto p = room_place(id))
+		std::tie(room, place) = *p;
+	const auto unsure = config.boxes.found(room, place, box);
+	shared_boxes.clear(); // the recorder may have been restarted: tell it again
+	if (not scan or not scan->automatic)
+		config.box_enabled = true;
 	config.save();
+	for (const auto & name: unsure)
+		spdlog::info("Not known where in the room \"{}\" is", name);
 	if (scan)
 	{
 		spdlog::info("scanrec stop");
-		scan.reset();
 		// Close the menu: nothing is under the pointer when the trigger is pressed next
-		next_gui_status = stream_tab::hidden;
-		gui_toast.lock()->emplace("Room found, the box is back in place", false);
+		next_gui_status = scan->automatic ? scan->back : stream_tab::hidden;
+		scan.reset();
+		if (unsure.empty())
+			show_toast(_("Room found, the boxes are back in place"));
+		else
+			show_toast(fmt::format(_F("Room found. Check the place of \"{}\":\nit was marked before the room was known"), unsure[0]), true);
 	}
+	finder.found();
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
+}
+
+// Tells the PC about the boxes after a find and when they change, and adds the rectangles it was asked for
+void scenes::stream::share_boxes(XrTime now)
+{
+	if (now - shared_time < 1'000'000'000)
+		return;
+	shared_time = now;
+	auto & config = application::get_config();
+	if (auto boxes = config.boxes.shared(); not boxes.empty() and boxes != shared_boxes)
+	{
+		spdlog::info("scanthings {}", boxes);
+		shared_boxes = std::move(boxes);
+	}
+
+	if (pending_things == 0)
+		return;
+	long long id = 0;
+	int count = 0;
+	if (sscanf(pc_property("debug.roomscan.things").c_str(), "%lld %d", &id, &count) != 2 or id != pending_things)
+	{
+		if (time(nullptr) - pending_things > 8)
+		{
+			pending_things = 0;
+			show_toast(_("No answer from the PC"), true);
+		}
+		return;
+	}
+	pending_things = 0;
+	int added = 0;
+	for (int i = 0; i < std::min<int>(count, box_set::max_boxes); ++i)
+		if (auto b = box_set::parse_shared(pc_property(fmt::format("debug.roomscan.thing.{}", i).c_str()), id))
+			added += config.boxes.add_shared(*b);
+	spdlog::info("Added {} of {} rectangles from the PC", added, count);
+	if (added)
+		config.save();
+	show_toast(count < 0 ? _("The room service on the PC is not running") : added ? fmt::format(_F("Boxes added from the PC: {}"), added) : _("Nothing new on the PC"), true);
 }
 
 bool scenes::stream::update_scan(XrTime now)
@@ -1401,21 +1578,38 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->find ? 60 : 3600; // a recording ends when A is pressed
+		const int64_t seconds = scan->automatic ? 20 : scan->find ? 60 : recording_limit::seconds();
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
 		log_box();
+		spdlog::info("scanheight {:.4f}", config.get_height_offset()); // again, the recorder may have started later than the stream
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
+		pending_stage = stage_changes;
 		// Times are on the boot clock, like the frame times of the screen recording
 		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	const auto after = scan->back;
+	if (scan->stage_changes != stage_changes)
+	{
+		scan->stage_changes = stage_changes;
+		scan->jumped = true;
+		if (scan->find)
+		{
+			// Half of the pictures are in the old coordinates. auto_find suggests to try again
+			cancel_scan();
+			pending_room = 0;
+			next_gui_status = after;
+			return false;
+		}
+	}
 	if (cancel_state and not scan->cancel_held)
 	{
 		cancel_scan();
-		next_gui_status = stream_tab::settings;
+		pending_room = 0;
+		next_gui_status = after;
 		return false;
 	}
 	scan->cancel_held = cancel_state;
@@ -1427,9 +1621,17 @@ bool scenes::stream::update_scan(XrTime now)
 	if (now >= scan->end or stop)
 	{
 		spdlog::info("scanrec stop {}", now + boot_clock_offset());
+		if (scan->automatic)
+			show_toast(_("Your room was not found. \"Find my room\" in the WiVRn window tries again"));
+		// Messages are only visible while the window is closed
+		const bool message = scan->jumped or (not scan->find and not stop);
+		if (scan->jumped)
+			show_toast("The headset moved its coordinates during the recording: record again", true);
+		else if (message)
+			show_toast(fmt::format("The recording ended after {} minutes, the longest possible. It is kept", recording_limit::minutes), true);
 		scan.reset();
 		buzz(1);
-		next_gui_status = stream_tab::settings;
+		next_gui_status = message ? stream_tab::hidden : after;
 		return false;
 	}
 	if (now >= scan->begin and not scan->started)
@@ -1437,19 +1639,27 @@ bool scenes::stream::update_scan(XrTime now)
 		scan->started = true;
 		buzz(0.7);
 	}
-	return now < scan->begin;
+	const bool warn = not scan->find and recording_limit::warn(now, scan->end);
+	if (warn and not scan->warned)
+	{
+		scan->warned = true;
+		spdlog::info("The recording ends in {} seconds", recording_limit::warning);
+		buzz(0.5);
+	}
+	return now < scan->begin or warn;
 }
 
-std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
+std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream::get_box_uniforms(
         std::array<XrPosef, view_count> & pose,
         std::array<XrFovf, view_count> & fov,
         XrTime display_time)
 {
-	std::array<::passthrough_box::uniform, view_count> res{};
+	std::array<::passthrough_box::uniforms, view_count> res{};
 
-	const auto & config = application::get_config();
+	auto & config = application::get_config();
 	auto mode = ::passthrough_box::mode::off;
 	::passthrough_box box;
+	const named_box * edited = nullptr; // drawn as box, with this mode
 	if (scan)
 	{
 		mode = ::passthrough_box::mode::scan;
@@ -1458,18 +1668,29 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	{
 		box = tool->box;
 		mode = tool->what == room_tool::kind::box ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
+		edited = config.boxes.current();
 	}
 	else if (marking)
 	{
 		box = marking->box;
 		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
+		edited = marking->add ? nullptr : config.boxes.current();
 	}
-	else if (config.box_enabled and config.box.valid())
+	else if (config.box_enabled)
 	{
-		box = config.box;
-		// Draw the edges while the sliders are on screen
-		const bool adjusting = gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box;
-		mode = adjusting ? ::passthrough_box::mode::outline : ::passthrough_box::mode::cutout;
+		// Draw the edges of the selected box while its settings are on screen
+		if (gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box)
+			edited = config.boxes.current();
+		if (edited and edited->enabled and edited->box.valid())
+		{
+			box = edited->box;
+			mode = ::passthrough_box::mode::outline;
+		}
+		else if (config.boxes.any_visible())
+		{
+			edited = nullptr;
+			mode = ::passthrough_box::mode::cutout;
+		}
 	}
 
 	if (mode == ::passthrough_box::mode::off or system.passthrough_supported() == xr::passthrough_type::none)
@@ -1508,13 +1729,13 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		{
 			pose[i] = views[i].pose;
 			fov[i] = views[i].fov;
-			res[i] = ::passthrough_box::scan_uniform(scan->frame);
+			res[i].first = ::passthrough_box::scan_uniform(scan->frame);
 		}
 		return res;
 	}
 
 	// The dots need a picture that follows the head. The stream is not visible then
-	if (tool and tool->what == room_tool::kind::room)
+	if (tool and tool->what != room_tool::kind::box)
 	{
 		for (size_t i = 0; i < view_count; ++i)
 		{
@@ -1523,19 +1744,40 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		}
 	}
 
-	for (size_t i = 0; i < view_count; ++i)
+	const auto add = [&](const ::passthrough_box & b, ::passthrough_box::mode m) {
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			const auto & q = pose[i].orientation;
+			const auto & p = views[i].pose.position;
+			const auto u = b.get_uniform(
+			        m,
+			        glm::quat(q.w, q.x, q.y, q.z),
+			        glm::vec3(p.x, p.y, p.z),
+			        std::tan(fov[i].angleLeft),
+			        std::tan(fov[i].angleRight),
+			        std::tan(fov[i].angleUp),
+			        std::tan(fov[i].angleDown));
+			// Boxes outside of the picture cost nothing. While marking, the mode of the only box is needed
+			if (m == ::passthrough_box::mode::marking or ::passthrough_box::in_view(u))
+				res[i].add(u);
+		}
+	};
+
+	if (mode != ::passthrough_box::mode::cutout)
+		add(box, mode);
+	if (mode != ::passthrough_box::mode::marking and config.box_enabled)
 	{
-		const auto & q = pose[i].orientation;
-		const auto & p = views[i].pose.position;
-		res[i] = box.get_uniform(
-		        mode,
-		        glm::quat(q.w, q.x, q.y, q.z),
-		        glm::vec3(p.x, p.y, p.z),
-		        std::tan(fov[i].angleLeft),
-		        std::tan(fov[i].angleRight),
-		        std::tan(fov[i].angleUp),
-		        std::tan(fov[i].angleDown));
+		const auto & l = views[0].pose.position;
+		const auto & r = views[1].pose.position;
+		const glm::vec3 head{(l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2};
+		for (auto & b: config.boxes.boxes())
+			if (&b != edited and b.enabled and b.box.valid() and b.visible_from(head))
+				add(b.box, ::passthrough_box::mode::cutout);
 	}
+	// Keep passthrough running while no box is in view: switching it on takes a moment
+	for (auto & r: res)
+		if (not r.active())
+			r.first = ::passthrough_box::nothing();
 	return res;
 }
 
