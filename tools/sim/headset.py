@@ -168,18 +168,19 @@ class Headset:
         with s.lock: a = getattr(s, 'aim', (0., 0.)); s.move(0, left_rot=quat(0, -80), right=s.head+rotate(s.look, [.15, -.25, -.1]))
         def go(a):
             before = s.ui()[0]; s.aim = tuple(a); s.move(0, right_rot=mul(s.look, quat(*a))); time.sleep(.12); p = s.ui()[0]; return np.array(p) if abs(p[0]) < 1e5 and p != before else None     # past the menu, the old position stays
-        go((a[0]+1, a[1])); p = go(a)
-        if p is None:                                                       # not on the menu yet: search
+        def search():
             for a in [(yaw, pitch) for pitch in (10, 0, 20, -10, -20, 30) for yaw in (5, 0, 15, -5, 25, -15)]:
                 p = go(a)
-                if p is not None: break
-            else: raise AssertionError('the controller can not reach the menu')
-        for _ in range(12):
+                if p is not None: return a, p
+            raise AssertionError('the controller can not reach the menu')
+        go((a[0]+1, a[1])); p = go(a)
+        if p is None: a, p = search()                                        # not on the menu yet
+        for k in range(36):
             e = np.array([x, y])-p; os.environ.get('SIM_DEBUG') and print('point', x, y, p, a)
             if np.abs(e).max() < 6: return
-            step = np.clip([-e[0]*.03, -e[1]*.03], -8, 8); a = (a[0]+step[0], a[1]+step[1]); q = go(a)
+            gain = .03/(1+k//9); step = np.clip([-e[0]*gain, -e[1]*gain], -8, 8); a = (a[0]+step[0], a[1]+step[1]); q = go(a)      # smaller steps if it does not settle: the menu may be seen from the side
             if q is None: a = (a[0]-step[0]*.6, a[1]-step[1]*.6); q = go(a)
-            if q is None: raise AssertionError('lost the menu')
+            if q is None: a, q = search()
             p = q
         raise AssertionError(f'could not point at {x:.0f}, {y:.0f}: got to {p}, turned {a}')
     def show(s, label, area, tries=25):

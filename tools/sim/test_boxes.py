@@ -148,7 +148,7 @@ def pc_old_recorder():
     old = os.environ.get('WIVRN_SIM_OLD_SCANNER')
     if not old: return print('  skipped: no old recorder given')
     place = math.radians(35), (.6, .15, -.4); h, room, screen, pc = loop(layouts(HOME), SAVED, old, place, service=False); time.sleep(8); check(not h.seen('scanrec start'), 'no search by itself'); before = boxes(h); page(h, 'Debug'); m = h.mark(); k = pc.mark(); h.show('Find', (900, 600)); h.click('Find'); h.wait('scanrec start', m); time.sleep(3); look_for(h, room); pc.wait('room found', k, 40); h.wait('Room found', m); time.sleep(.5); b = boxes(h); near([b['Piano'][k] for k in 'xyz'], [room.box()[k] for k in 'xyz'], .02, 'the piano is found'); near_box(b['Box'], before['Box'], 'the other box stays where it was, there is no place for it'); check(bool(h.seen('Not known where in the room "Box" is', m)), 'and the app says so'); save(h, 'found')
-    page(h, 'Debug'); h.show('Touch points', (900, 600)); h.click('Touch points'); time.sleep(1); h.press('right', 'a'); pc.wait('point 1', k); h.press('right', 'b'); check('Traceback' not in pc.text() and 'error' not in pc.text(), 'no errors in the recorder')
+    h.move(.5, head=(0, 1.6, 0), look=(0, 0)); page(h, 'Debug'); h.show('Touch points', (900, 600)); h.click('Touch points'); time.sleep(1); h.press('right', 'a'); pc.wait('point 1', k); h.press('right', 'b'); check('Traceback' not in pc.text() and 'error' not in pc.text(), 'no errors in the recorder')
 
 @test
 def pc_old_app():
