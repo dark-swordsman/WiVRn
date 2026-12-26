@@ -26,6 +26,7 @@ layout(push_constant) uniform pc
 	vec4 bias;
 
 	// passthrough box, see passthrough_box.h
+	// This is the first box. When there are more, w also holds their number times 8
 	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking, 3 cut out with outline
 	vec4 box_dy; // w of these three: half size of the box in metres
 	vec4 box_d0;
@@ -55,7 +56,22 @@ void main()
 layout(constant_id = 0) const int alpha = 1;
 layout(constant_id = 1) const bool do_srgb = false;
 
+// Separate version of this shader for more than one box, so that a single one costs nothing extra
+layout(constant_id = 2) const bool many_boxes = false;
+
 layout(set = 0, binding = 0) uniform sampler2D rgb[alpha + 1];
+
+struct box_t
+{
+	vec4 dx;
+	vec4 dy;
+	vec4 d0;
+	vec4 eye;
+};
+layout(set = 0, binding = 1) uniform boxes
+{
+	box_t extra[7];
+};
 
 layout(location = 0) in vec4 inUV;
 layout(location = 1) in vec2 inPosition;
@@ -79,9 +95,9 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 }
 
 // How close a point on the surface of the box is to one of its edges: 1 on the edge
-float box_edge(vec3 p)
+float box_edge(box_t box, vec3 p)
 {
-	vec3 d = abs(1.0 - abs(p)) * vec3(box_dy.w, box_d0.w, box_eye.w);
+	vec3 d = abs(1.0 - abs(p)) * vec3(box.dy.w, box.d0.w, box.eye.w);
 	// One distance is 0 because the point is on a face, the middle one is the distance to the nearest edge
 	float dist = max(min(d.x, d.y), min(max(d.x, d.y), d.z));
 	float aa = max(fwidth(dist), 1e-5);
@@ -89,14 +105,14 @@ float box_edge(vec3 p)
 }
 
 // x: how much of the pixel is inside the passthrough box, y: how much of it is on the outline
-vec2 box_coverage()
+vec2 box_coverage(box_t box)
 {
 	// Intersect the ray with the [-1, 1] cube
-	vec3 dir = box_dx.xyz * inPosition.x + box_dy.xyz * inPosition.y + box_d0.xyz;
+	vec3 dir = box.dx.xyz * inPosition.x + box.dy.xyz * inPosition.y + box.d0.xyz;
 	dir = mix(dir, vec3(1e-6), lessThan(abs(dir), vec3(1e-6)));
 	vec3 inv = 1.0 / dir;
-	vec3 t1 = (-1.0 - box_eye.xyz) * inv;
-	vec3 t2 = (1.0 - box_eye.xyz) * inv;
+	vec3 t1 = (-1.0 - box.eye.xyz) * inv;
+	vec3 t2 = (1.0 - box.eye.xyz) * inv;
 	vec3 near = min(t1, t2);
 	vec3 far = max(t1, t2);
 	float t_near = max(max(near.x, near.y), near.z);
@@ -108,8 +124,8 @@ vec2 box_coverage()
 	float coverage = t_far > 0.0 ? edge : 0.0;
 
 	// The edges on the far side are dimmer
-	float front = box_edge(box_eye.xyz + dir * t_near) * (t_near > 0.0 ? 1.0 : 0.0);
-	float back = box_edge(box_eye.xyz + dir * t_far) * 0.4;
+	float front = box_edge(box, box.eye.xyz + dir * t_near) * (t_near > 0.0 ? 1.0 : 0.0);
+	float back = box_edge(box, box.eye.xyz + dir * t_far) * 0.4;
 	return vec2(coverage, coverage * max(front, back));
 }
 
@@ -126,7 +142,8 @@ vec4 scan_strip()
 
 void main()
 {
-	if (box_dx.w > 3.5)
+	float mode = many_boxes ? mod(box_dx.w, 8.0) : box_dx.w;
+	if (mode > 3.5)
 	{
 		outColor = scan_strip();
 		return;
@@ -164,19 +181,33 @@ void main()
 		outColor.rgb *= outColor.a;
 	}
 
-	if (box_dx.w > 0.5)
+	if (mode > 0.5)
 	{
 		if (alpha == 0)
 			outColor.a = 1.0;
 
 		const vec4 highlight = vec4(0.05, 0.8, 0.3, 1.0);
-		vec2 coverage = box_coverage();
-		if (box_dx.w > 1.5 && box_dx.w < 2.5)
+		vec2 coverage = box_coverage(box_t(box_dx, box_dy, box_d0, box_eye));
+		if (mode < 2.5)
+			coverage.y = 0.0;
+		if (many_boxes)
+		{
+			// See through the picture where any box is
+			int count = int(box_dx.w) / 8;
+			for (int i = 0; i < count; ++i)
+			{
+				vec2 c = box_coverage(extra[i]);
+				coverage.x = 1.0 - (1.0 - coverage.x) * (1.0 - c.x);
+				if (extra[i].dx.w > 2.5)
+					coverage.y = max(coverage.y, c.y);
+			}
+		}
+		if (mode > 1.5 && mode < 2.5)
 			outColor = highlight * 0.5 * coverage.x;
 		else
 			outColor *= 1.0 - coverage.x;
 
-		if (box_dx.w > 2.5)
+		if (many_boxes || mode > 2.5)
 			outColor = mix(outColor, highlight, coverage.y);
 	}
 }

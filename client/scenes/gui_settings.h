@@ -54,7 +54,7 @@ struct settings_context
 	std::function<void()> on_streaming_changed;          // refresh rate / spacewarp / bitrate
 	std::function<void()> enter_foveation_adjust;        // thumbstick foveation sub-mode
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
-	std::function<void()> enter_box_marking;             // mark the corners of the passthrough box
+	std::function<void(bool)> enter_box_marking;         // mark the corners of the selected passthrough box, true: of a new one
 	std::function<void(bool)> start_scan_recording;      // record passthrough and head tracking for a room scan, true: only to find the saved room
 	std::function<void()> check_points;                  // touch known points, to measure how well the room was found
 	std::function<void()> fine_tune;                     // move the box by hand

@@ -209,6 +209,8 @@ private:
 		step current = step::front_first;
 		std::array<glm::vec3, 3> points{};
 		::passthrough_box box;
+		::passthrough_box margins = box;
+		bool add = false; // a new box, otherwise the selected one gets a new place
 		// Buttons held when entering a step are ignored until they are released
 		bool ok_held = true;
 		bool cancel_held = true;
@@ -237,6 +239,8 @@ private:
 	std::optional<scan_paint> paint;
 	// Identifies the last "Find my room": the PC answers with this number and the position of the box
 	int64_t pending_room = 0;
+	int64_t pending_save = 0; // the same for "Save as my room"
+	void check_saved_room();
 	uint32_t pending_stage = 0; // stage_changes at that time: an answer in older coordinates is worthless
 
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings
@@ -277,7 +281,7 @@ private:
 	// Returns false when nothing must be drawn, to keep the picture clean
 	bool update_scan(XrTime predicted_display_time);
 
-	std::array<::passthrough_box::uniform, view_count> get_box_uniforms(
+	std::array<::passthrough_box::uniforms, view_count> get_box_uniforms(
 	        std::array<XrPosef, view_count> & pose, // changed while scanning: the picture then follows the head
 	        std::array<XrFovf, view_count> & fov,
 	        XrTime display_time);

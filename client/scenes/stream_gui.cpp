@@ -419,8 +419,9 @@ void scenes::stream::gui_settings(float)
 		                .pitch = config.override_foveation_pitch,
 		                .distance = config.override_foveation_distance,
 		        }); },
-	        .enter_box_marking = [this] {
-		        marking = box_marking{.box = application::get_config().box};
+	        .enter_box_marking = [this](bool add) {
+		        const auto * b = application::get_config().boxes.current();
+		        marking = box_marking{.box = b and not add ? b->box : passthrough_box{}, .add = add or not b};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .start_scan_recording = [this](bool find) {
 		        start_scan(find, false); },
@@ -429,15 +430,22 @@ void scenes::stream::gui_settings(float)
 		        spdlog::info("scanpoints start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .fine_tune = [this] {
-		        tool = room_tool{.what = room_tool::kind::box, .box = application::get_config().box};
-		        next_gui_status = stream_tab::foveation_settings; },
+		        if (const auto * b = application::get_config().boxes.current())
+		        {
+			        tool = room_tool{.what = room_tool::kind::box, .box = b->box};
+			        next_gui_status = stream_tab::foveation_settings;
+		        } },
 	        .show_room = [this] {
-		        tool = room_tool{.what = room_tool::kind::room, .box = application::get_config().box};
+		        tool = room_tool{.what = room_tool::kind::room};
+		        if (const auto * b = application::get_config().boxes.current())
+			        tool->box = b->box;
 		        spdlog::info("scanview start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .save_scanned_room = [this] {
 		        log_box();
-		        spdlog::info("scanroom save"); },
+		        pending_save = time(nullptr);
+		        pending_stage = stage_changes;
+		        spdlog::info("scanroom save {}", pending_save); },
 	};
 
 	switch (current_settings_page)
@@ -584,11 +592,13 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 		ImGui::TextUnformatted(_S("Press B to cancel"));
 	};
 
+	const auto * selected = application::get_config().boxes.current();
+	const bool keys = not selected or (selected->piano and not m.add);
 	bool too_small = false;
 	switch (m.current)
 	{
 		case step::front_first:
-			instruction(1, _("Front left corner of the keyboard"));
+			instruction(1, keys ? _("Front left corner of the keyboard") : _("Front left corner, seen from where you will be"));
 			m.box = highlight(tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}), tip.value_or(glm::vec3{0, -10, 0}));
 			if (ok and tip)
 			{
@@ -598,7 +608,7 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			break;
 
 		case step::front_second:
-			instruction(2, _("Front right corner of the keyboard"));
+			instruction(2, keys ? _("Front right corner of the keyboard") : _("Front right corner, seen from where you will be"));
 			if (tip)
 				m.box = highlight(m.points[0], *tip, *tip);
 			if (ok and tip)
@@ -618,7 +628,7 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			if (ok and tip)
 			{
 				m.points[2] = *tip;
-				const auto box = passthrough_box::from_points(m.points[0], m.points[1], m.points[2], application::get_config().box);
+				const auto box = passthrough_box::from_points(m.points[0], m.points[1], m.points[2], m.margins);
 				if (box.valid())
 				{
 					m.box = box;
@@ -635,14 +645,17 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 			m.box.above = std::clamp<float>(m.box.above + speed * application::read_action_float(settings_adjust).value_or(std::pair{0, 0}).second, 0, 1);
 			m.box.front = std::clamp<float>(m.box.front - speed * application::read_action_float(foveation_distance).value_or(std::pair{0, 0}).second, 0, 0.6);
 
-			ImGui::TextUnformatted(fmt::format(_F("Right stick: space above the keys, {:.0f} cm"), m.box.above * 100).c_str());
+			ImGui::TextUnformatted(fmt::format(_F("Right stick: space above, {:.0f} cm"), m.box.above * 100).c_str());
 			ImGui::TextUnformatted(fmt::format(_F("Left stick: space in front, {:.0f} cm"), m.box.front * 100).c_str());
 			ImGui::TextUnformatted(_S("Press A to save or B to cancel"));
 
 			if (ok)
 			{
 				auto & config = application::get_config();
-				config.box = m.box;
+				if (auto * b = config.boxes.current(); b and not m.add)
+					config.boxes.set_box(*b, m.box);
+				else
+					config.boxes.add(config.boxes.boxes().empty() ? _("Piano") : _("Box"), m.box);
 				config.box_enabled = true;
 				config.save();
 				spdlog::info("Passthrough box saved: origin ({}, {}, {}), yaw {}, size {}x{}", m.box.origin.x, m.box.origin.y, m.box.origin.z, m.box.yaw, m.box.width, m.box.depth);
@@ -788,7 +801,9 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		else
 			t.grab.reset();
 
-		const auto & old = application::get_config().box;
+		auto & config = application::get_config();
+		auto * selected = config.boxes.current(); // may be missing for kind::room
+		const passthrough_box old = selected ? selected->box : t.box;
 		const glm::vec3 d = t.box.origin - old.origin;
 		if (t.what == room_tool::kind::room)
 		{
@@ -804,13 +819,15 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 		{
 			if (t.what == room_tool::kind::room and (glm::length(t.moved.shift) > 0.0005f or std::abs(t.moved.yaw) > 0.0002f))
 				spdlog::info("scanshift {:.6f} {:.5f} {:.5f} {:.5f}", t.moved.yaw, t.moved.shift.x, t.moved.shift.y, t.moved.shift.z);
-			if (glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f)
-			{
+			const bool changed = glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f;
+			// The PC looks for patterns in the corrections of the box it knows
+			if (selected and selected->piano and changed)
 				spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", old.origin.x, old.origin.y, old.origin.z, old.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
-				auto & config = application::get_config();
-				config.box = t.box;
-				config.save();
-			}
+			if (t.what == room_tool::kind::room)
+				config.boxes.moved_by_hand({t.moved.yaw, t.moved.shift});
+			else if (selected and changed)
+				config.boxes.set_box(*selected, t.box);
+			config.save();
 		}
 	}
 	ImGui::PopFont();
@@ -1374,7 +1391,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			settings_item(ICON_FA_PALETTE, _cS("tab label", "Theme"), settings_page::theme);
 			if (system.passthrough_supported() != xr::passthrough_type::none)
 			{
-				settings_item(ICON_FA_CUBE, _("Piano box"), settings_page::passthrough_box);
+				settings_item(ICON_FA_CUBE, _("Boxes"), settings_page::passthrough_box);
 				settings_item(ICON_FA_BUG, "Debug", settings_page::debug);
 			}
 

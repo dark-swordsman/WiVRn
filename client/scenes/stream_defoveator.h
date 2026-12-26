@@ -46,8 +46,11 @@ class stream_defoveator
 		vk::raii::PipelineLayout layout = nullptr;
 		vk::raii::Pipeline pipeline = nullptr;
 	};
-	pipeline_t pipeline_rgb[view_count];
-	pipeline_t pipeline_a[view_count];
+	// Second index: 1 for several passthrough boxes
+	pipeline_t pipeline_rgb[view_count][2];
+	pipeline_t pipeline_a[view_count][2];
+	// Passthrough boxes after the first one, for each view
+	buffer_allocation boxes;
 
 	// Destination images
 	std::vector<vk::Image> output_images;
@@ -58,7 +61,7 @@ class stream_defoveator
 	void ensure_vertices(size_t num_vertices);
 	vertex * get_vertices(size_t view);
 
-	pipeline_t & ensure_pipeline(size_t view, vk::Sampler rgb, vk::Sampler a);
+	pipeline_t & ensure_pipeline(size_t view, vk::Sampler rgb, vk::Sampler a, bool many_boxes);
 
 public:
 	struct input
@@ -90,7 +93,7 @@ public:
 	        const std::array<input, 2> & inputs,
 	        std::array<float, 4> scale,
 	        std::array<float, 4> bias,
-	        const std::array<passthrough_box::uniform, 2> & box,
+	        const std::array<passthrough_box::uniforms, 2> & box,
 	        int destination);
 
 	static XrExtent2Di defoveated_size(const wivrn::to_headset::foveation_parameter &);

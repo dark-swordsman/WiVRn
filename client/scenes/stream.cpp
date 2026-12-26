@@ -463,6 +463,8 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 
 // Kept between streams: the room only has to be found once as long as the app runs
 static auto_find finder;
+// stage_changes that the boxes know about
+static uint32_t boxes_stage = 0;
 
 void scenes::stream::on_focused()
 {
@@ -1092,7 +1094,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const float bias = std::lerp(0, constants::stream::dimming_bias, x);
 
 		const auto box = get_box_uniforms(pose, fov, frame_state.predictedDisplayTime);
-		const bool use_box = box[0].dx.w > 0;
+		const bool use_box = box[0].active();
 
 		defoveator->defoveate(command_buffer,
 		                      foveation,
@@ -1420,20 +1422,62 @@ void scenes::stream::cancel_scan()
 
 void scenes::stream::log_box() const
 {
-	const auto & b = application::get_config().box;
-	if (b.valid())
-		spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+	const auto * piano = application::get_config().boxes.piano();
+	if (not piano)
+		return;
+	const auto & b = piano->box;
+	spdlog::info("scanbox Passthrough box saved: origin ({:.5f}, {:.5f}, {:.5f}), yaw {:.5f}, size {:.5f}x{:.5f}", b.origin.x, b.origin.y, b.origin.z, b.yaw, b.width, b.depth);
+}
+
+// "<number> <saved room> <yaw> <x> <y> <z>": where the saved room is in our coordinates
+static std::optional<std::pair<std::string, level_pose>> room_place(int64_t wanted)
+{
+	const std::string value = pc_property("debug.roomscan.place");
+	long long id = 0;
+	char room[40]{};
+	level_pose p;
+	if (sscanf(value.c_str(), "%lld %39s %f %f %f %f", &id, room, &p.yaw, &p.shift.x, &p.shift.y, &p.shift.z) != 6 or id != wanted)
+		return std::nullopt;
+	if (not std::isfinite(p.yaw + p.shift.x + p.shift.y + p.shift.z) or glm::length(p.shift) > 100)
+	{
+		spdlog::warn("Ignored a bad place of the room from the PC: {}", value);
+		return std::nullopt;
+	}
+	return std::pair{std::string(room), p};
+}
+
+void scenes::stream::check_saved_room()
+{
+	if (pending_save == 0)
+		return;
+	if (pending_stage != stage_changes)
+		pending_save = 0;
+	else if (auto p = room_place(pending_save))
+	{
+		pending_save = 0;
+		auto & config = application::get_config();
+		config.boxes.room_saved(p->first);
+		config.save();
+		finder.found();
+		spdlog::info("Saved room {}, {} boxes in this layout", p->first, config.boxes.boxes().size());
+	}
 }
 
 void scenes::stream::check_found_room()
 {
+	if (boxes_stage != stage_changes)
+	{
+		boxes_stage = stage_changes;
+		application::get_config().boxes.coordinates_changed();
+	}
+	check_saved_room();
 	if (pending_room == 0)
 		return;
 
 	// "<number> <x> <y> <z> <yaw> <width> <depth>", written over adb by the recorder on the PC
 	const std::string value = pc_property("debug.roomscan.box");
 	long long id = 0;
-	passthrough_box box = application::get_config().box;
+	passthrough_box box;
 	if (sscanf(value.c_str(), "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
 		return;
 	pending_room = 0;
@@ -1451,16 +1495,26 @@ void scenes::stream::check_found_room()
 	}
 
 	auto & config = application::get_config();
-	config.box = box;
-	config.box_enabled = true;
+	std::string room;
+	std::optional<level_pose> place;
+	if (auto p = room_place(id))
+		std::tie(room, place) = *p;
+	const auto unsure = config.boxes.found(room, place, box);
+	if (not scan or not scan->automatic)
+		config.box_enabled = true;
 	config.save();
+	for (const auto & name: unsure)
+		spdlog::info("Not known where in the room \"{}\" is", name);
 	if (scan)
 	{
 		spdlog::info("scanrec stop");
 		// Close the menu: nothing is under the pointer when the trigger is pressed next
 		next_gui_status = scan->automatic ? scan->back : stream_tab::hidden;
 		scan.reset();
-		show_toast(_("Room found, the box is back in place"));
+		if (unsure.empty())
+			show_toast(_("Room found, the boxes are back in place"));
+		else
+			show_toast(fmt::format(_F("Room found. Check the place of \"{}\": it was marked before the room was known"), unsure[0]), true);
 	}
 	finder.found();
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
@@ -1538,16 +1592,17 @@ bool scenes::stream::update_scan(XrTime now)
 	return now < scan->begin;
 }
 
-std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream::get_box_uniforms(
+std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream::get_box_uniforms(
         std::array<XrPosef, view_count> & pose,
         std::array<XrFovf, view_count> & fov,
         XrTime display_time)
 {
-	std::array<::passthrough_box::uniform, view_count> res{};
+	std::array<::passthrough_box::uniforms, view_count> res{};
 
-	const auto & config = application::get_config();
+	auto & config = application::get_config();
 	auto mode = ::passthrough_box::mode::off;
 	::passthrough_box box;
+	const named_box * edited = nullptr; // drawn as box, with this mode
 	if (scan)
 	{
 		mode = ::passthrough_box::mode::scan;
@@ -1556,18 +1611,29 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 	{
 		box = tool->box;
 		mode = tool->what == room_tool::kind::box ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
+		edited = config.boxes.current();
 	}
 	else if (marking)
 	{
 		box = marking->box;
 		mode = marking->current == box_marking::step::adjust ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
+		edited = marking->add ? nullptr : config.boxes.current();
 	}
-	else if (config.box_enabled and config.box.valid())
+	else if (config.box_enabled)
 	{
-		box = config.box;
-		// Draw the edges while the sliders are on screen
-		const bool adjusting = gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box;
-		mode = adjusting ? ::passthrough_box::mode::outline : ::passthrough_box::mode::cutout;
+		// Draw the edges of the selected box while its settings are on screen
+		if (gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box)
+			edited = config.boxes.current();
+		if (edited and edited->enabled and edited->box.valid())
+		{
+			box = edited->box;
+			mode = ::passthrough_box::mode::outline;
+		}
+		else if (config.boxes.any_visible())
+		{
+			edited = nullptr;
+			mode = ::passthrough_box::mode::cutout;
+		}
 	}
 
 	if (mode == ::passthrough_box::mode::off or system.passthrough_supported() == xr::passthrough_type::none)
@@ -1606,7 +1672,7 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		{
 			pose[i] = views[i].pose;
 			fov[i] = views[i].fov;
-			res[i] = ::passthrough_box::scan_uniform(scan->frame);
+			res[i].first = ::passthrough_box::scan_uniform(scan->frame);
 		}
 		return res;
 	}
@@ -1621,19 +1687,40 @@ std::array<passthrough_box::uniform, scenes::stream::view_count> scenes::stream:
 		}
 	}
 
-	for (size_t i = 0; i < view_count; ++i)
+	const auto add = [&](const ::passthrough_box & b, ::passthrough_box::mode m) {
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			const auto & q = pose[i].orientation;
+			const auto & p = views[i].pose.position;
+			const auto u = b.get_uniform(
+			        m,
+			        glm::quat(q.w, q.x, q.y, q.z),
+			        glm::vec3(p.x, p.y, p.z),
+			        std::tan(fov[i].angleLeft),
+			        std::tan(fov[i].angleRight),
+			        std::tan(fov[i].angleUp),
+			        std::tan(fov[i].angleDown));
+			// Boxes outside of the picture cost nothing. While marking, the mode of the only box is needed
+			if (m == ::passthrough_box::mode::marking or ::passthrough_box::in_view(u))
+				res[i].add(u);
+		}
+	};
+
+	if (mode != ::passthrough_box::mode::cutout)
+		add(box, mode);
+	if (mode != ::passthrough_box::mode::marking and config.box_enabled)
 	{
-		const auto & q = pose[i].orientation;
-		const auto & p = views[i].pose.position;
-		res[i] = box.get_uniform(
-		        mode,
-		        glm::quat(q.w, q.x, q.y, q.z),
-		        glm::vec3(p.x, p.y, p.z),
-		        std::tan(fov[i].angleLeft),
-		        std::tan(fov[i].angleRight),
-		        std::tan(fov[i].angleUp),
-		        std::tan(fov[i].angleDown));
+		const auto & l = views[0].pose.position;
+		const auto & r = views[1].pose.position;
+		const glm::vec3 head{(l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2};
+		for (auto & b: config.boxes.boxes())
+			if (&b != edited and b.enabled and b.box.valid() and b.visible_from(head))
+				add(b.box, ::passthrough_box::mode::cutout);
 	}
+	// Keep passthrough running while no box is in view: switching it on takes a moment
+	for (auto & r: res)
+		if (not r.active())
+			r.first = ::passthrough_box::nothing();
 	return res;
 }
 

@@ -124,6 +124,56 @@ struct passthrough_box
 		glm::vec4 eye{0};
 	};
 
+	// All boxes for one eye. The first one is in the push constants, the others in a uniform buffer
+	static constexpr size_t max_extra = 7;
+	struct uniforms
+	{
+		uniform first;
+		std::array<uniform, max_extra> extra{};
+		uint32_t extra_count = 0;
+
+		bool active() const
+		{
+			return first.dx.w > 0;
+		}
+		// Boxes that don't fit are left out
+		void add(const uniform & u)
+		{
+			if (not active())
+				first = u;
+			else if (extra_count < max_extra)
+				extra[extra_count++] = u;
+		}
+	};
+
+	// A cut-out that is nowhere: keeps passthrough running while all boxes are out of view
+	static uniform nothing()
+	{
+		return {.dx = {0, 0, 0, float(mode::cutout)}, .eye = {5, 5, 5, 1}};
+	}
+
+	// False if no pixel of the picture can show the box. May be true for a box just outside of it
+	static bool in_view(const uniform & u)
+	{
+		// Corners of the box as x, y and distance in picture coordinates: the inverse of the ray direction
+		const glm::mat3 to_ray(glm::vec3(u.dx), glm::vec3(u.dy), glm::vec3(u.d0));
+		if (std::abs(glm::determinant(to_ray)) < 1e-12f)
+			return true;
+		const glm::mat3 to_picture = glm::inverse(to_ray);
+		int out[5]{};
+		for (int i = 0; i < 8; ++i)
+		{
+			const glm::vec3 corner{i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1};
+			const glm::vec3 p = to_picture * (corner - glm::vec3(u.eye));
+			out[0] += p.x < -p.z;
+			out[1] += p.x > p.z;
+			out[2] += p.y < -p.z;
+			out[3] += p.y > p.z;
+			out[4] += p.z < 0;
+		}
+		return std::ranges::none_of(out, [](int n) { return n == 8; });
+	}
+
 	// Frame number for the strip of 20 cells: fixed marks at the ends, 12 bits of number, 4 bits of checksum
 	static uint32_t scan_code(uint32_t n)
 	{

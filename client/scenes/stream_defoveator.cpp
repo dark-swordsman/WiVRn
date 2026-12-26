@@ -49,6 +49,11 @@ struct vert_pc
 };
 static_assert(sizeof(vert_pc) == 128, "push constants larger than what Vulkan guarantees");
 
+using extra_boxes = decltype(passthrough_box::uniforms::extra);
+// Vulkan never asks for more than 256 bytes of alignment
+static constexpr size_t extra_stride = 512;
+static_assert(sizeof(extra_boxes) == 7 * 64 and sizeof(extra_boxes) <= extra_stride, "must match the shader");
+
 void stream_defoveator::ensure_vertices(size_t num_vertices)
 {
 	vk::BufferCreateInfo create_info{
@@ -74,9 +79,9 @@ stream_defoveator::vertex * stream_defoveator::get_vertices(size_t view)
 	return reinterpret_cast<vertex *>(reinterpret_cast<uintptr_t>(buffer.map()) + view * vertices_size);
 }
 
-stream_defoveator::pipeline_t & stream_defoveator::ensure_pipeline(size_t view, vk::Sampler rgb, vk::Sampler a)
+stream_defoveator::pipeline_t & stream_defoveator::ensure_pipeline(size_t view, vk::Sampler rgb, vk::Sampler a, bool many_boxes)
 {
-	auto & target = a ? pipeline_a[view] : pipeline_rgb[view];
+	auto & target = a ? pipeline_a[view][many_boxes] : pipeline_rgb[view][many_boxes];
 	if (*target.pipeline)
 		return target;
 
@@ -92,6 +97,12 @@ stream_defoveator::pipeline_t & stream_defoveator::ensure_pipeline(size_t view, 
 	                .stageFlags = vk::ShaderStageFlagBits::eFragment,
 	                .pImmutableSamplers = samplers.data(),
 	        },
+	        vk::DescriptorSetLayoutBinding{
+	                .binding = 1,
+	                .descriptorType = vk::DescriptorType::eUniformBuffer,
+	                .descriptorCount = 1,
+	                .stageFlags = vk::ShaderStageFlagBits::eFragment,
+	        },
 	};
 
 	target.descriptor_set_layout = device.createDescriptorSetLayout(vk::DescriptorSetLayoutCreateInfo{
@@ -105,6 +116,21 @@ stream_defoveator::pipeline_t & stream_defoveator::ensure_pipeline(size_t view, 
 	        .pSetLayouts = &*target.descriptor_set_layout,
 	})[0]
 	                    .release();
+
+	if (not boxes)
+		boxes = buffer_allocation(
+		        device,
+		        vk::BufferCreateInfo{.size = extra_stride * view_count, .usage = vk::BufferUsageFlagBits::eUniformBuffer, .sharingMode = vk::SharingMode::eExclusive},
+		        VmaAllocationCreateInfo{.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT});
+	vk::DescriptorBufferInfo boxes_info{.buffer = boxes, .offset = extra_stride * view, .range = sizeof(extra_boxes)};
+	device.updateDescriptorSets(vk::WriteDescriptorSet{
+	                                    .dstSet = target.ds,
+	                                    .dstBinding = 1,
+	                                    .descriptorCount = 1,
+	                                    .descriptorType = vk::DescriptorType::eUniformBuffer,
+	                                    .pBufferInfo = &boxes_info,
+	                            },
+	                            {});
 
 	// pipeline layout
 	vk::PushConstantRange pc_range{
@@ -127,7 +153,8 @@ stream_defoveator::pipeline_t & stream_defoveator::ensure_pipeline(size_t view, 
 	// Fragment shader
 	auto specialization = make_specialization_constants(
 	        int32_t(alpha),
-	        VkBool32(application::get_hmd_traits().needs_srgb_conversion));
+	        VkBool32(application::get_hmd_traits().needs_srgb_conversion),
+	        VkBool32(many_boxes));
 	auto fragment_shader = load_shader(device, "reprojection.frag");
 
 	vk::pipeline_builder pipeline_info{
@@ -233,15 +260,21 @@ stream_defoveator::stream_defoveator(
 
 	renderpass = vk::raii::RenderPass(device, renderpass_info.get());
 
-	vk::DescriptorPoolSize pool_size{
-	        .type = vk::DescriptorType::eCombinedImageSampler,
-	        .descriptorCount = view_count * 4,
+	std::array pool_size{
+	        vk::DescriptorPoolSize{
+	                .type = vk::DescriptorType::eCombinedImageSampler,
+	                .descriptorCount = view_count * 8,
+	        },
+	        vk::DescriptorPoolSize{
+	                .type = vk::DescriptorType::eUniformBuffer,
+	                .descriptorCount = view_count * 4,
+	        },
 	};
 
 	ds_pool = device.createDescriptorPool(vk::DescriptorPoolCreateInfo{
-	        .maxSets = view_count * 2,
-	        .poolSizeCount = 1,
-	        .pPoolSizes = &pool_size,
+	        .maxSets = view_count * 4,
+	        .poolSizeCount = pool_size.size(),
+	        .pPoolSizes = pool_size.data(),
 	});
 
 	// Create image views and framebuffers
@@ -287,10 +320,12 @@ stream_defoveator::stream_defoveator(
 
 void stream_defoveator::reset_pipelines()
 {
-	for (auto & p: pipeline_rgb)
-		p = {};
-	for (auto & p: pipeline_a)
-		p = {};
+	for (auto * list: {&pipeline_rgb, &pipeline_a})
+		for (auto & view: *list)
+			for (auto & p: view)
+				p = {};
+	// The descriptor sets of the old pipelines, or there is no room for the new ones
+	ds_pool.reset();
 }
 
 static size_t required_vertices(const wivrn::to_headset::foveation_parameter & p)
@@ -308,7 +343,7 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
                                   const std::array<input, 2> & inputs,
                                   std::array<float, 4> scale,
                                   std::array<float, 4> bias,
-                                  const std::array<passthrough_box::uniform, 2> & box,
+                                  const std::array<passthrough_box::uniforms, 2> & box,
                                   int destination)
 {
 	if (destination < 0 || destination >= (int)output_images.size())
@@ -395,7 +430,7 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		};
 
 		const auto & input = inputs[view];
-		auto & pipeline = ensure_pipeline(view, input.sampler_rgb, input.sampler_a);
+		auto & pipeline = ensure_pipeline(view, input.sampler_rgb, input.sampler_a, box[view].extra_count > 0);
 
 		std::array image_info{
 		        vk::DescriptorImageInfo{
@@ -431,8 +466,14 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		                             input.rect_a.extent.height),
 		        .scale = scale,
 		        .bias = bias,
-		        .box = box[view],
+		        .box = box[view].first,
 		};
+		if (box[view].extra_count > 0)
+		{
+			pc.box.dx.w += 8 * box[view].extra_count;
+			// Like the vertices: the previous frame is finished
+			std::ranges::copy(box[view].extra, reinterpret_cast<passthrough_box::uniform *>(reinterpret_cast<uintptr_t>(boxes.map()) + extra_stride * view));
+		}
 
 		device.updateDescriptorSets(descriptor_writes, {});
 

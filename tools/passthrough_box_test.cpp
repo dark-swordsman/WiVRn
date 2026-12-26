@@ -26,7 +26,7 @@ int main()
 {
 	std::mt19937 rng(1);
 	auto rnd = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
-	int hits = 0, misses = 0;
+	int hits = 0, misses = 0, out_of_view = 0;
 
 	for (int n = 0; n < 2000; ++n)
 	{
@@ -69,6 +69,7 @@ int main()
 			return std::abs(ndc.x) < 1 and std::abs(ndc.y) < 1;
 		};
 
+		out_of_view += not passthrough_box::in_view(u);
 		for (int k = 0; k < 50; ++k)
 		{
 			// Points in the box must be cut out
@@ -78,6 +79,7 @@ int main()
 			{
 				++hits;
 				CHECK(covered(u, ndc.x, ndc.y));
+				CHECK(passthrough_box::in_view(u));
 			}
 
 			// Rays that never enter the box must not: march along the ray
@@ -91,7 +93,10 @@ int main()
 				near_edge |= glm::all(glm::greaterThan(p, lo - .01f)) and glm::all(glm::lessThan(p, hi + .01f));
 			}
 			if (enters)
+			{
 				CHECK(covered(u, any.x, any.y));
+				CHECK(passthrough_box::in_view(u));
+			}
 			else if (not near_edge)
 			{
 				++misses;
@@ -99,6 +104,14 @@ int main()
 			}
 		}
 	}
-	printf("%d inside points, %d outside rays, %d failures\n", hits, misses, failures);
-	return failures != 0 or hits < 1000 or misses < 1000;
+	for (int i = 0; i < 1000; ++i)
+		CHECK(not covered(passthrough_box::nothing(), rnd(-1, 1), rnd(-1, 1)));
+	passthrough_box::uniforms all;
+	CHECK(not all.active());
+	for (int i = 0; i < 12; ++i)
+		all.add({.dx = {0, 0, 0, 1}, .eye = {float(i), 0, 0, 0}});
+	CHECK(all.active() and all.extra_count == 7 and all.first.eye.x == 0 and all.extra[6].eye.x == 7);
+
+	printf("%d inside points, %d outside rays, %d of 2000 boxes out of view, %d failures\n", hits, misses, out_of_view, failures);
+	return failures != 0 or hits < 1000 or misses < 1000 or out_of_view < 200;
 }
