@@ -75,6 +75,11 @@ def points_drawn():
     h.press('right', 'a'); time.sleep(.3); check(not h.seen(r"scanpoint \d", m), 'far from point 3: asks first'); save(h, 'far'); h.press('right', 'a'); check(h.wait(r'scanpoint (\d+)', m)[1] == '3', 'the second press saves it'); h.press('right', 'b'); h.wait('scanpoints stop', m)
 
 
+@test
+def guard_shift():
+    """a real change of the coordinates by the runtime hides the room warnings at once, until the place is known again (needs room-scan)"""
+    h, g = with_guard(dots=True); red = lambda name: tint(save(h, name), [q for q in g.wall if abs(q[0]) < .3 and 1.3 < q[1] < 1.9], 0, 0, 14); stand(h, 0, -1.6); check(red('shift-before') > 110, 'the dots are there'); m = h.mark(); shift_stage(h, 0, (.02, 0, 0)); h.wait('Room warnings hidden', m, 5); time.sleep(.6); check(red('shift-after') < 40, 'after 2 cm, too little for a jump of the head, they are gone')
+
 # The real app with the real recorder, scanner and room service (needs a room-scan that knows piano12: ROOM_SCAN=<folder>)
 SAVED = OUT/'run'/'saved-room'         # made by pc_whole, used by the other tests
 PIANO = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; HOME = [one('Piano', **PIANO), one('Box', -1.1, 1.0, -1.3, .5, .5)]
@@ -105,6 +110,10 @@ def mark(h, b):
     m = h.mark(); h.click('Mark a new box'); h.wait('to foveation_settings', m); c, s = math.cos(b['yaw']), math.sin(b['yaw'])
     for x, z in ((-b['width']/2, 0), (b['width']/2, 0), (0, -b['depth'])): h.move(.4, right=[b['x']+x*c+z*s, b['y'], b['z']-x*s+z*c], right_rot=quat(0, -30)); time.sleep(.3); h.press('right', 'a')
     time.sleep(.3); h.press('right', 'a'); h.wait('Passthrough box saved', m); time.sleep(.5)
+def shift_stage(h, degrees, shift):
+    """a real change of the coordinates, asked from the runtime. Returns where the old origin is now"""
+    import room as R; str(R.SCANNER) in sys.path or sys.path.insert(0, str(R.SCANNER)); os.environ.update(XDG_RUNTIME_DIR=h.env['XDG_RUNTIME_DIR']); from shared import monado, pose
+    m = h.mark(); new = pose.turned(math.radians(degrees), shift); monado.Monado(str(OUT/'monado-build/src/xrt/targets/libmonado/libmonado.so')).set(new); h.wait('scanspace changed', m); check(True, 'the runtime moved the coordinates, and the app noticed'); return pose.inverse(new)['position']
 def touch(h, spots):
     for n, (q, steps) in enumerate(spots):
         for _ in range(steps): h.push('right', 1)
@@ -132,7 +141,7 @@ def pc_restarts():
     """the headset moves its coordinates; then the recorder restarts, also during a recording (needs the room of pc_whole)"""
     h, room, screen, pc = loop(layouts(HOME, room=(0., 0., 0., 0.)) | dict(box_room=dict(name=json.loads((SAVED/'things.json').read_text())['scan'], yaw=0, x=0, y=0, z=0)), SAVED); q = h.wait(START, 0, 15); time.sleep(3); look_for(h, room); pc.wait('room found', 0, 40); h.wait('Room found'); time.sleep(.5); all_right(h, room, 'first')
     # the real event of the runtime: the coordinates are turned by 20 degrees and shifted
-    sys.path.insert(0, str(pc.dir)); os.environ.update(XDG_RUNTIME_DIR=h.env['XDG_RUNTIME_DIR']); from shared import monado, pose; new = pose.turned(math.radians(20), (.5, 0, -.3)); m = h.mark(); old = boxes(h); monado.Monado(str(OUT/'monado-build/src/xrt/targets/libmonado/libmonado.so')).set(new); h.wait('scanspace changed', m); check(True, 'the app reports the change'); i = pose.inverse(new); room.place(-math.radians(20), i['position'])
+    m = h.mark(); old = boxes(h); room.place(-math.radians(20), shift_stage(h, 20, (.5, 0, -.3)))
     until(lambda: ask(pc, op='get')['position']['status'] == 'stale', 'the service knows that its position is worthless'); h.wait('suggesting', m, 15); check(boxes(h) == old and not h.seen('scanrec start', m), 'nothing moved, only a suggestion'); save(h, 'suggestion'); h.menu(); h.wait('to settings', m); time.sleep(.5); k = pc.mark(); h.click('Find'); h.wait('scanrec start', m); time.sleep(3)
     for yaw in (20, -20, 0): h.move(1.2, look=(yaw, -18))
     pc.wait('room found', k, 60); h.wait('Room found', m); time.sleep(.5); all_right(h, room, 'after the change')
