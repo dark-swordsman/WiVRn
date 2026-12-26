@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests of our own logic, without a headset: box geometry, boxes and layouts, automatic search, longest recording.
+# Tests of our own logic, without a headset: box geometry, boxes and layouts, automatic search, longest recording, room warnings.
 # Needs g++, glm and the simdjson sources. SIMDJSON can point to them; a finished build has them already.
 set -e
 cd "$(dirname "$0")/.."
@@ -12,5 +12,6 @@ g++ "${flags[@]}" tools/passthrough_box_test.cpp -o "$out/geometry" & a=$!
 g++ "${flags[@]}" tools/recording_limit_test.cpp -o "$out/recording_limit" & d=$!
 g++ "${flags[@]}" tools/auto_find_test.cpp -o "$out/auto_find" & b=$!
 g++ "${flags[@]}" tools/box_set_test.cpp client/box_set.cpp client/utils/json_string.cpp "$out/simdjson.o" -o "$out/box_set" & c=$!
-wait $a; wait $b; wait $c; wait $d
-for t in geometry auto_find box_set recording_limit; do echo "$t:"; "$out/$t"; done
+g++ "${flags[@]}" tools/room_guard_test.cpp client/room_guard.cpp client/utils/json_string.cpp "$out/simdjson.o" -o "$out/room_guard" & e=$!
+wait $a; wait $b; wait $c; wait $d; wait $e
+for t in geometry auto_find box_set recording_limit room_guard; do echo "$t:"; "$out/$t"; done

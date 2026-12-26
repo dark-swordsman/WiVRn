@@ -12,6 +12,9 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/box_set.*` | Named boxes, layouts, how they follow the room, and their part of the settings file |
 | `tools/*_test.cpp`, `tools/test-boxes.sh` | Tests for these, without a headset |
 | `client/scenes/scan_paint.*`, `client/shaders/scan_paint.glsl` | Paint on measured surfaces: receives and draws it |
+| `client/room_guard.*` | Room warnings: settings, boundaries, distances, fading, when to trust the place of the room, floor plan from the PC. Plain maths |
+| `client/scenes/guard_view.*`, `client/shaders/room_guard.glsl` | Draws them over the game, and gets the floor plan |
+| `client/scenes/stream_guard.cpp` | Their part of the streaming scene, with the marking and moving tool |
 | `client/auto_find.h` | Decides when to look for the room without being asked, or to suggest it |
 | `client/recording_limit.h` | Longest recording: 30 minutes. It then ends as if A was pressed, with a message a minute before |
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
@@ -25,6 +28,7 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 |---|---|---|
 | `client/shaders/reprojection.glsl` | `box_*` values, `box_edge()`, `box_coverage()`, `scan_strip()`, the cut-out at the end of `main()` | The push constants are full (128 bytes): the first box is in them, others in a uniform buffer (binding 1). If WiVRn adds any, the first box must move there too |
 | `client/scenes/stream_defoveator.*` | Passes the box values to the shader; a second pipeline for more than one box; the descriptor pool is emptied in `reset_pipelines()` | Order of the push constant struct must match the shader. Specialization constant 2 is ours |
+| `client/scenes/stream_defoveator.*`, for the room warnings | `get_renderpass()`, and `on_top`: a function that draws more at the end of the pass of each eye | It must be called with the viewport and scissor of the eye still set |
 | `client/scenes/stream.cpp`, `stream.h` | `get_box_uniforms()`, passthrough switched on for the box, corner marking, room scans (`update_scan`, `check_found_room`). While scanning, `get_box_uniforms()` replaces the stream's head position and field of view with the current ones, so the picture follows the head | `render()`: where passthrough is enabled and the layers are added |
 | `client/scenes/stream_gui.cpp` | Marking steps, countdown, `gui_room_tool()` (check points, fine-tuning, saved room view), "Boxes" and "Debug" menu entries | We borrow `stream_tab::foveation_settings` for marking and recording, because the tab list is shared with the server |
 | `client/scenes/gui_settings.*` | `settings_passthrough_box()`, `settings_debug()` and their hooks | The `setting` struct and `render_settings()` |
@@ -46,6 +50,7 @@ The app and `recorder.py` of [room-scan](https://github.com/dark-swordsman/room-
 - `debug.roomscan.state` = `<unix time> <saved room or -> <process id of the app that found it, or ->`, every 5 seconds. Without it, or without a saved room, nothing is searched automatically.
 - Automatic search (`auto_find.h`, setting `find_room_auto`, on by default): once per run of the app, 3 to 60 seconds after the first stream starts, for at most 20 seconds. Later the app only suggests it, when the headset changed its coordinates, the head position jumped, or tracking was lost for more than 3 seconds. Nothing moves without an answer from the PC, and an answer in older coordinates is ignored.
 - Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in cm and a kind, as 16 bit numbers. Kind 0 to 3 is paint (6 cm squares) by quality, 4 a detail and 5 a surface of the saved room. From 16 it is a saved check point: 16 + 4 x number, and the position is in mm instead. **App and PC side must match:** up to piano10 the steps were 6 cm.
+- Floor plan for the room warnings: the app logs `scanguard start` and connects to `127.0.0.1:47601` for up to 50 seconds. `guard.py` on the PC sends one line of json (`version` 1, `room`, `floor`, `dots`, `lines`, `suggestions`), then 3 numbers per dot and 6 per line, 16 bit, in mm, in room coordinates, and closes. At most 40,000 dots, 8,000 lines, 24 suggestions: the limits are in `room_guard.h` and `guard.py`. A plan of another version, a damaged one, or one of another room is ignored.
 - In the picture, while scanning: a black strip with 20 blue cells holding the frame number. Paint is pure blue, and the scanner reads only red. Strip layout: `scan_strip()` in the shader, `scan_code()` in `passthrough_box.h`, `code()` in `live.py`; change all three together.
 
 ## Boxes and layouts
@@ -61,6 +66,21 @@ Settings file (`client.json`): `box_enabled` (all boxes on or off), `box_layout`
 - The settings of piano11 (`box_x`, `box_width`, ...) become one box called "Piano". They are still written, so going back to piano11 keeps that box and loses the others.
 - **At most 8 boxes in a layout, 8 layouts.** Every box in view costs one more ray test per pixel; 8 bounds the worst case. One box uses the same shader path as before, boxes outside of the picture are skipped on the CPU. The cost of many boxes has not been measured on a Quest.
 - "Only from the front" is decided on the CPU: behind the back face of the box, it is not drawn. No cost for the shader.
+
+## Room warnings
+
+**A help for moving around, not a safety system: the headset's own boundary stays on.** They only know the room as it was recorded. All of it is off until chosen, on the page "Room". While all three switches are off, nothing is computed, drawn or asked from the PC.
+
+- **Warning dots:** red circles on surfaces of the saved room, from the floor plan.
+- **Boundaries:** walls, boxes and edges placed by the user, or suggested by the PC and accepted one by one. They are kept in the coordinates of the saved room, so they follow every find. When a new recording is saved as the room, they move along if the old room was found in the same run of the app; otherwise they stay with the old room and are not shown.
+- **Outline:** faint lines on the floor.
+
+Settings (`room_guard` in `client.json`, defaults): `dots`, `boundaries`, `outline` (false), `show` 0.7 and `full` 0.3 (metres: starts to show, full strength), `above` 0.3 (metres: how far up a hand or the head reaches), `dots_strength` 0.8, `boundaries_strength` 0.8, `outline_strength` 0.25, `outline_range` 3. Boundaries: `room_boundaries`, at most 48. The fixed values (5 cm of slack, fading times, jumps) are in `room_guard.h` and `.cpp`.
+
+How it decides:
+- Distance is horizontal, to the nearest of the head and both controllers. Height only counts for things overhead: they are ignored until a hand or the head is less than `above` below them. Hands without controllers don't count.
+- **The place of the room must be known:** found (or saved) in this run of the app, and nothing suspicious since. A changed stage space, a jump of the head, or more than 3 seconds without tracking hides everything at once, with a message. A new find brings it back, or "It is right" on the page.
+- Cost on the Quest: one draw after the picture, in the same render pass. At most 12,000 dots, only from 50 cm squares of floor that reach within `show`. Not measured on a headset yet.
 
 ## Moving to a new WiVRn version
 
