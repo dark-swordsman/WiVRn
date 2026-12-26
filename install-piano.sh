@@ -17,10 +17,12 @@ fi
 if pgrep -x wivrn-server >/dev/null || pgrep -x vrserver >/dev/null; then
     echo "VR is running. Close it first."; exit 1
 fi
-find_quest() { adb devices | awk '$1 ~ /^192\.0\.2\.10:/ && $2=="device" {print $1; exit}'; }
+# The Quest in the adb list (set QUEST_SERIAL to choose one). install-local.sh is optional and not in git: extra steps for one PC
+find_quest() { adb devices -l | awk -v want="$QUEST_SERIAL" '$2=="device" && (want ? $1==want : /model:Quest/) {if ($1 ~ /^[0-9.]+:[0-9]+$/) {print $1; found=1; exit} if (!other) other=$1} END {if (!found && other) print other}'; }
+local_step() { [ ! -x "$here/install-local.sh" ] || "$here/install-local.sh" "$1"; }
 quest=$(find_quest)
-[ -n "$quest" ] || { "$HOME/scripts/quest-adb-connect.sh"; quest=$(find_quest); }
-[ -n "$quest" ] || { echo "Can't reach the headset. Turn it on and try again."; exit 1; }
+[ -n "$quest" ] || { local_step connect; quest=$(find_quest); }
+[ -n "$quest" ] || { echo "Can't reach the headset. Turn it on, connect adb and try again."; exit 1; }
 
 if [ "$1" = remove ]; then exec adb -s "$quest" uninstall "$app"; fi
 
@@ -28,11 +30,6 @@ set -e
 adb -s "$quest" install -r "$here/build/outputs/apk/release/wivrn-piano-box-release.apk"
 adb -s "$quest" shell pm grant "$app" android.permission.RECORD_AUDIO || true
 
-# Teach the script that starts VR about the new app
-src=$HOME/scripts/wivrn-quest-watch.sh dst=$HOME/.local/bin/wivrn-quest-watch
-if ! cmp -s "$src" "$dst"; then
-    install -m 755 "$src" "$dst.new" && mv "$dst.new" "$dst"
-    systemctl --user restart wivrn-quest-watch.service
-fi
+local_step installed
 echo "Installed. On the headset: Library > Unknown sources > WiVRn Piano."
 echo "First time: open it, then run: $here/install-piano.sh pair"

@@ -15,12 +15,14 @@ if [ ! -f ks.keystore ]; then
         -keysize 2048 -validity 10000 -storepass "$pw" -keypass "$pw" -dname "CN=wivrn-piano-box"
     (umask 077; echo "signingKeyPassword=$pw" > gradle.properties)
 fi
-# Stay out of the way: 12 of 16 CPU threads (dark: at most 80%) at idle priority. FULL_SPEED=1 uses the whole CPU.
+# Stay out of the way: three quarters of the CPU threads at idle priority. FULL_SPEED=1 uses the whole CPU.
 limit=()
 if [ -z "$FULL_SPEED" ]; then
-    export CMAKE_BUILD_PARALLEL_LEVEL=12
-    limit=(systemd-run --user --scope --quiet --collect -p CPUQuota=1200% -p CPUWeight=idle -p IOWeight=1 -p MemoryHigh=10G
-           taskset -c 2-7,10-15 chrt --idle 0 ionice -c 3)
+    all=$(nproc) n=$(( $(nproc) * 3 / 4 )); [ "$n" -ge 1 ] || n=1
+    export CMAKE_BUILD_PARALLEL_LEVEL=$n
+    cores=0-$((all - 1)); [ "$all" != 16 ] || cores=2-7,10-15   # 8 cores with 2 threads each: leave two whole cores free
+    limit=(systemd-run --user --scope --quiet --collect -p CPUQuota=${n}00% -p CPUWeight=idle -p IOWeight=1 -p MemoryHigh=10G
+           taskset -c "$cores" chrt --idle 0 ionice -c 3)
 fi
 exec "${limit[@]}" ./gradlew --no-daemon -Psuffix=.pianobox -Pwivrn_app_name="WiVRn Piano" \
     -Pwivrn_version="26.11-piano${PIANO_REV:-1}" -Pwivrn_versionCode="${PIANO_REV:-1}" \

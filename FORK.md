@@ -1,5 +1,7 @@
 # WiVRn Piano: what this fork changes
 
+An unofficial version of the WiVRn headset app that shows passthrough inside a box around a real piano, and records rooms so the box can be put back after the coordinates jump. Experimental, tested on one Quest 2.
+
 Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it works with the normal WiVRn server and adds nothing to the network protocol. Written by an AI assistant (Claude), so it must not be sent to WiVRn as a pull request, and its bugs must not be reported there (see their CONTRIBUTING.md and AGENTS.md).
 
 ## Our own files (no conflicts expected)
@@ -25,7 +27,7 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 
 ## Link with the PC (room scans)
 
-The app and `~/Projects/room-scan/recorder.py` talk over adb:
+The app and `recorder.py` of [room-scan](https://github.com/dark-swordsman/room-scan) talk over adb:
 - App to PC, in the log: `scanrec start <seconds> <begin ns> <end ns> <fps> <scale> <scan|find>`, `scanrec stop [ns]`, `scanrec cancel`, `scanfov <left> <right> <up> <down>`, `scanpose ...` (17 values per frame, then the frame number), `scanpoint <n> <x> <y> <z>`, `scanview start`, `scanview stop`, `scanshift <turn> <x> <y> <z>`, `scanadjust <old x y z yaw> <new x y z yaw>`, `scanbox ...`, `scanroom save`.
 - PC to app, system properties: `debug.roomscan` = `<unix time> <status text>`, `debug.roomscan.box` = `<begin ns / 1000000> <x> <y> <z> <yaw> <width> <depth>`.
 - Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in cm and a kind, as 16 bit numbers. Kind 0 to 3 is paint (6 cm squares) by quality, 4 a detail and 5 a surface of the saved room. **App and PC side must match:** up to piano10 the steps were 6 cm.
@@ -33,15 +35,15 @@ The app and `~/Projects/room-scan/recorder.py` talk over adb:
 
 ## Moving to a new WiVRn version
 
-1. `git fetch origin --tags`, then `git switch -c piano-box-<version> piano-box` and `git merge v<version>`. The old branch stays as a way back.
+1. `git fetch upstream --tags`, then `git switch -c piano-box-<version> piano-box` and `git merge v<version>`. The old branch stays as a way back.
 2. Fix conflicts with the table above. `git diff v<version> -- client` should then show only our changes.
 3. Test the geometry: `g++ -O2 -std=c++20 -Iclient tools/passthrough_box_test.cpp -o /tmp/box-test && /tmp/box-test`.
 4. Raise `PIANO_REV` and set the version in `build-piano.sh` (`wivrn_version`), build, close VR, run `./install-piano.sh`.
 5. On the headset: the box shows the piano and stays still, marking works, Debug > Record gives a scan.
 
-The server on the PC should be the same WiVRn version as the app. Keep `ks.keystore` and `gradle.properties` (the signing key) private and backed up: without them an update can't replace the installed app. Pushing to `origin` is switched off on purpose.
+The server on the PC should be the same WiVRn version as the app. Keep `ks.keystore` and `gradle.properties` (the signing key) private and backed up: without them an update can't replace the installed app. `upstream` is the official WiVRn; pushing to it is switched off on purpose. `origin` is our own fork.
 
-## Version numbers (to decide before publishing)
+## Version numbers (to decide)
 
 Now: `26.11-piano9`, WiVRn's version and our build number. Proposal: our own version first, with the WiVRn version as an attached label, such as `1.2.0+wivrn26.11`.
 - Our number says what changed for users of the fork. Moving to a new WiVRn raises our middle number, even without new features, because the app behaves differently.
@@ -51,4 +53,4 @@ Now: `26.11-piano9`, WiVRn's version and our build number. Proposal: our own ver
 
 ## License
 
-This fork, including the files we added, is GPL 3 or later like WiVRn. Our separate PC tools (room-scan) are MIT. Keep code that other projects should reuse out of the fork, and never copy WiVRn code into the MIT tools.
+This fork, including the files we added, is GPL 3 or later like WiVRn. Our separate PC tools ([room-scan](https://github.com/dark-swordsman/room-scan)) are MIT. Keep code that other projects should reuse out of the fork, and never copy WiVRn code into the MIT tools.

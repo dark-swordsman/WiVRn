@@ -1,3 +1,5 @@
+> **This is an unofficial fork: WiVRn Piano.** It adds a passthrough box and room scanning to the headset app, on the `piano-box` branch. It is experimental, was written with an AI assistant, and is not made or supported by the WiVRn project. Please don't report its problems to WiVRn. What it changes: [FORK.md](FORK.md). For the official app, go to [WiVRn/WiVRn](https://github.com/WiVRn/WiVRn).
+
 <h1 align="center"> WiVRn </h1>
 
 <div align="center">
