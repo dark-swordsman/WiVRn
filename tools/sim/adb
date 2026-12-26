@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stand-in for adb: "the headset" is the simulated one in $SIM_RUN. Knows only what the scanner on the PC uses, see room.py
 setprop() { printf '%s\n' "$2" > "$SIM_RUN/properties/$1.new" && mv "$SIM_RUN/properties/$1.new" "$SIM_RUN/properties/$1"; }
-pidof() { echo 4242; }
+pidof() { cat "$SIM_RUN/pid" 2>/dev/null; }      # the app's own number: it tells the PC's answers for it from older ones
 screenrecord() { exec "$SIM_PYTHON" "$SIM_TOOLS/room.py" ${SIM_REPLAY:+replay} ${SIM_REPLAY:-screen}; }
 if [ "$1" = devices ]; then printf 'List of devices attached\n192.0.2.10:1 device model:Quest_2\n'; exit; fi
 [ "$1" = -s ] && shift 2

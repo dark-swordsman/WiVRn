@@ -13,12 +13,14 @@ def screen():
     while b := c.recv(1 << 18): out.write(b); out.flush()
 def logcat():
     """the app's log in the form of adb logcat, new lines only"""
-    print('--------- beginning of main', flush=True); f = open(RUN/'app.log'); f.seek(0, 2); part = ''
+    print('--------- beginning of main', flush=True); f = open(RUN/'app.log'); f.seek(0, 2); part = ''; pid = 0
     while True:
         part += f.readline()
         if not part.endswith('\n'): time.sleep(.003); continue
+        try: pid = (RUN/'pid').read_text().strip()       # another one after the app was started again
+        except OSError: pass
         t, _, l = part.rstrip('\n').partition(' '); part = ''; l = re.sub(r'^\[[^]]*\] \[WiVRn\] \[(\w+)\] ', '', l); t = float(t)
-        print(f'{time.strftime("%m-%d %H:%M:%S", time.localtime(t))}.{int(t%1*1000):03d}  4242  4243 I WiVRn : {l}', flush=True)
+        print(f'{time.strftime("%m-%d %H:%M:%S", time.localtime(t))}.{int(t%1*1000):03d}  {pid}  {pid} I WiVRn : {l}', flush=True)
 def stored(folder):
     """log lines of a recording, with their times in seconds from the first head position"""
     out = []; first = None
@@ -152,7 +154,7 @@ class Screen:
         b_=time.time(); r=(cp.clip(cp.concatenate(out, 1), 0, 1)*255).astype('u1').get(); s.tt.append((a_-T_,b_-a_,time.time()-b_)); return r
     def serve(s):
         while not s.h.closed:
-            c, _ = s.server.accept(); enc = sp.Popen(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H//2}', '-r', str(s.fps), '-i', '-', '-vf', *(('format=nv12,hwupload_cuda,scale_cuda=3664:1920', '-b:v', '40M', '-maxrate', '40M', '-bufsize', '40M') if 'compression' in s.eye.on else ('format=yuv420p', '-b:v', '60M')), '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-flush_packets', '1', '-f', 'h264', '-'], stdin=sp.PIPE, stdout=c.fileno(), stderr=open(s.h.dir/'screen.log', 'w')); c.close(); t = time.time()
+            c, _ = s.server.accept(); s.encoder = enc = sp.Popen(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H//2}', '-r', str(s.fps), '-i', '-', '-vf', *(('format=nv12,hwupload_cuda,scale_cuda=3664:1920', '-b:v', '40M', '-maxrate', '40M', '-bufsize', '40M') if 'compression' in s.eye.on else ('format=yuv420p', '-b:v', '60M')), '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-flush_packets', '1', '-f', 'h264', '-'], stdin=sp.PIPE, stdout=c.fileno(), stderr=open(s.h.dir/'screen.log', 'w')); c.close(); t = time.time()
             try:
                 while not s.h.closed: pp=s.picture().tobytes(); w_=time.time(); enc.stdin.write(pp); enc.stdin.flush(); s.tt[-1]+=(time.time()-w_,); s.frames += 1; t = max(t+1/s.fps, time.time()-.1); time.sleep(max(0, t-time.time()))
             except (BrokenPipeError, AssertionError): pass

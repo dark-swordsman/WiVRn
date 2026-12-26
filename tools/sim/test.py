@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the headset app in the simulated headset. Usage: test.py [-j jobs] [-l] [--record] [--live folder] [name ...]
 Each test starts its own headset. Pictures and logs of the last run: build-sim/run/<test>/"""
-import argparse, pathlib, json, math, os, socket, struct, subprocess as sp, sys, threading, time, traceback
+import argparse, pathlib, re, shutil, json, math, os, socket, struct, subprocess as sp, sys, threading, time, traceback
 from headset import *
 TESTS = {}
 def test(f): TESTS[f.__name__] = f; return f

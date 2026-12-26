@@ -64,14 +64,14 @@ class Capture:
 
 
 class Headset:
-    def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False):
+    def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False, app=None):
         s.dir = OUT/'run'/name; s.props = s.dir/'properties'
         if not keep_config: shutil.rmtree(s.dir, ignore_errors=True)
         for d in ('home', 'config/monado', 'config/wivrn', 'runtime', 'cache', 'data', 'properties'): (s.dir/d).mkdir(parents=True, exist_ok=True)
         (s.dir/'runtime').chmod(0o700); (s.dir/'runtime'/'monado_comp_ipc').unlink(missing_ok=True)
         w, h = EYE; (s.dir/'config/monado/config_v0.json').write_text(json.dumps(dict(active='remote', remote=dict(version=0, port=4242, view_count=2, w_pixels=2*w, h_pixels=h, w_meters=.13, h_meters=.07))))
         if not keep_config: (s.dir/'config/wivrn/client.json').write_text(json.dumps({'servers': [], 'first_run': False, **(config or {})}))
-        env = {k: os.environ[k] for k in ('PATH', 'LANG', 'USER') if k in os.environ}
+        env = {k: os.environ[k] for k in ('PATH', 'LANG', 'USER', 'WIVRN_SIM_RECORDING_SECONDS') if k in os.environ}
         s.env = dict(env, HOME=str(s.dir/'home'), XDG_CONFIG_HOME=str(s.dir/'config'), XDG_CACHE_HOME=str(s.dir/'cache'), XDG_DATA_HOME=str(s.dir/'data'), XDG_RUNTIME_DIR=str(s.dir/'runtime'), LANG='C.UTF-8',
             XR_RUNTIME_JSON=str(OUT/'monado-build/openxr_monado-dev.json'), SIM_CAPTURE=str(s.dir/'capture'), SIM_FOV=' '.join(map(str, FOV)), XRT_COMPOSITOR_COMPUTE='0', XRT_COMPOSITOR_SCALE_PERCENTAGE='100', XRT_COMPOSITOR_DEFAULT_FRAMERATE='60',
             WIVRN_SIM_PROPERTIES=str(s.props), __GL_SHADER_DISK_CACHE_PATH=str(OUT/'run'))
@@ -79,7 +79,7 @@ class Headset:
         s.capture_lock = threading.Lock(); s.capture = Capture(s.dir/'capture'); (s.dir/'moves').write_bytes(bytes(168)); s.moves = np.memmap(s.dir/'moves', float, 'r+', shape=21)
         s.monado = s._start('monado', [OUT/'monado-build/src/xrt/targets/service/monado-service'], stdin=sp.PIPE); s._connect()
         s.server = s._start('server', [OUT/'client/tools/fake_server', str(port), str(size), str(fps)]); time.sleep(.2)
-        s.app = s._start('app', [OUT/'client/bin/wivrn', *([f'wivrn+tcp://127.0.0.1:{port}'] if connect else [])], stdout=sp.PIPE); threading.Thread(target=s._read, daemon=True).start()
+        s.app = s._start('app', [app or OUT/'client/bin/wivrn', *([f'wivrn+tcp://127.0.0.1:{port}'] if connect else [])], stdout=sp.PIPE); (s.dir/'pid').write_text(str(s.app.pid)); threading.Thread(target=s._read, daemon=True).start()
     def _start(s, name, args, **k):
         k.setdefault('stdout', open(s.dir/f'{name}.log', 'w')); k.setdefault('stdin', sp.DEVNULL); k.setdefault('env', s.env); p = sp.Popen([str(a) for a in args], stderr=sp.STDOUT, cwd=s.dir, **k); s.procs.append(p); return p
     def _connect(s):
@@ -97,7 +97,7 @@ class Headset:
             except OSError: return
             time.sleep(1/120)
     def _read(s):
-        with open(s.dir/'app.log', 'w') as f:
+        with open(s.dir/'app.log', 'a') as f:
             for l in s.app.stdout:
                 l = re.sub(r'\x1b\[[0-9;]*m', '', l.decode(errors='replace')).rstrip(); f.write(f'{time.time():.3f} {l}\n'); f.flush()
                 for g in s.on_line: g(l)
