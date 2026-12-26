@@ -20,8 +20,11 @@
 
 #include "utils/json_string.h"
 
+#include <cstdio>
+#include <iomanip>
 #include <ostream>
 #include <simdjson.h>
+#include <sstream>
 
 namespace
 {
@@ -126,6 +129,59 @@ void box_set::load(const simdjson::dom::element & root)
 		room = text(r["name"], "");
 		place = {.yaw = number(r["yaw"], 0), .shift = {number(r["x"], 0), number(r["y"], 0), number(r["z"], 0)}};
 	}
+}
+
+std::string box_set::shared() const
+{
+	if (not place_valid or active >= layouts.size())
+		return {};
+	std::ostringstream json;
+	json << std::fixed << std::setprecision(3) << "{\"room\":" << json_string(room) << ",\"boxes\":[";
+	const level_pose to_room = place.inverse();
+	for (const char * comma = ""; const auto & b: layouts[active].boxes)
+	{
+		passthrough_box box = b.box;
+		if (not b.anchored or not finite(box) or not box.valid())
+			continue;
+		to_room.move(box);
+		// A line of the Android log holds 4000 characters
+		json << comma << "{\"name\":" << json_string(b.name.size() > 60 ? "Box" : b.name);
+		comma = ",";
+		for (const auto & [key, member]: flags)
+			if (member != &named_box::anchored)
+				json << ",\"" << key << "\":" << (b.*member ? "true" : "false");
+		for (const auto & [key, member]: numbers)
+			json << ",\"" << key << "\":" << member(box);
+		json << "}";
+	}
+	json << "]}";
+	return json.str();
+}
+
+std::optional<named_box> box_set::parse_shared(const std::string & text, int64_t wanted)
+{
+	long long id = 0;
+	int name = 0;
+	named_box b{.anchored = true, .box = {.below = 0.02, .front = 0.02, .sides = 0}};
+	auto & x = b.box;
+	if (sscanf(text.c_str(), "%lld %f %f %f %f %f %f %f %n", &id, &x.origin.x, &x.origin.y, &x.origin.z, &x.yaw, &x.width, &x.depth, &x.above, &name) != 8 or id != wanted or name == 0)
+		return std::nullopt;
+	b.name = text.substr(name);
+	if (b.name.empty() or not finite(x) or not x.valid() or glm::length(x.origin) > 100 or std::max({x.width, x.depth, x.above}) > 10 or x.above < 0)
+		return std::nullopt;
+	return b;
+}
+
+bool box_set::add_shared(named_box b)
+{
+	if (not place_valid or boxes().size() >= max_boxes or std::ranges::any_of(boxes(), [&](const auto & o) { return o.name == b.name; }))
+		return false;
+	place.move(b.box);
+	b.anchored = true;
+	b.fresh = true;
+	b.piano = false;
+	boxes().push_back(b);
+	return true;
 }
 
 void box_set::load_single(const passthrough_box & box)

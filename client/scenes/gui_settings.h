@@ -56,6 +56,7 @@ struct settings_context
 	std::function<void()> on_foveation_override_changed; // foveation override toggled
 	std::function<void(bool)> enter_box_marking;         // mark the corners of the selected passthrough box, true: of a new one
 	std::function<void(bool)> start_scan_recording;      // record passthrough and head tracking for a room scan, true: only to find the saved room
+	std::function<void()> add_shared_boxes;              // ask the PC for the rectangles other programs named
 	std::function<void()> check_points;                  // touch known points, to measure how well the room was found
 	std::function<void()> fine_tune;                     // move the box by hand
 	std::function<void()> show_room;                     // draw the saved room over the real one, and move it by hand

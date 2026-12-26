@@ -278,6 +278,15 @@ public:
 		place = by * place;
 	}
 
+	// The boxes of this layout for the PC, in the coordinates of the saved room. Empty while its place is not known.
+	// Boxes with an uncertain place are left out
+	std::string shared() const;
+
+	// A named rectangle from the PC, in the coordinates of the saved room: "<number> <x> <y> <z> <yaw> <width> <depth> <above> <name>"
+	static std::optional<named_box> parse_shared(const std::string & text, int64_t wanted);
+	// False if there is one with that name already, or no space: boxes on the headset are never replaced
+	bool add_shared(named_box b);
+
 	void save(std::ostream & json) const;
 	void load(const simdjson::dom::element & root);
 	// Settings of piano11 and before: one box without a name

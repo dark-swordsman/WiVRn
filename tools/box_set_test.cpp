@@ -119,6 +119,46 @@ int main()
 		CHECK(empty.found("r", p1, at(p1, piano)).empty() and empty.boxes().size() == 1 and near(empty.boxes()[0].box, at(p1, piano)));
 	}
 
+	for (int n = 0; n < 200; ++n)
+	{ // shared with the PC, in room coordinates: the same wherever the headset has the room
+		box_set s;
+		const auto p1 = some_pose(), p2 = some_pose();
+		const auto piano = some_box(), desk = some_box();
+		CHECK(s.shared().empty());
+		s.found("r", p1, at(p1, piano));
+		s.add("De\"sk", at(p1, desk));
+		simdjson::dom::parser parser;
+		simdjson::dom::element root;
+		for (const auto & p: {p1, p2})
+		{
+			s.found("r", p, at(p, piano));
+			CHECK(not parser.parse(s.shared()).get(root));
+			simdjson::dom::array boxes;
+			CHECK(not root["boxes"].get(boxes) and boxes.size() == 2 and root["room"].get_string().value() == "r");
+			auto b = boxes.at(1);
+			CHECK(b["name"].get_string().value() == "De\"sk" and not b["piano"].get_bool().value() and boxes.at(0)["piano"].get_bool().value());
+			CHECK(std::abs(b["x"].get_double().value() - desk.origin.x) < 2e-3 and std::abs(b["z"].get_double().value() - desk.origin.z) < 2e-3 and std::abs(std::remainder(b["yaw"].get_double().value() - desk.yaw, 2 * M_PI)) < 2e-3 and std::abs(b["above"].get_double().value() - desk.above) < 2e-3);
+		}
+		auto got = box_set::parse_shared("77 0.5 1.25 -2 0.3 0.6 0.05 0.34 Left monitor", 77);
+		CHECK(got and got->name == "Left monitor");
+		CHECK(s.add_shared(*got) and not s.add_shared(*got));
+		CHECK(near(s.boxes()[2].box, at(p2, got->box)) and not s.boxes()[2].piano);
+		s.found("r", p1, at(p1, piano));
+		CHECK(near(s.boxes()[2].box, at(p1, got->box)));
+		s.coordinates_changed();
+		got->name = "Other";
+		CHECK(s.shared().empty() and not s.add_shared(*got));
+	}
+	for (const char * bad: {"", "78 0 0 0 0 1 1 1 a", "77 0 0 0 0 1 1 1", "77 0 0 0 0 1 1 1 ", "77 nan 0 0 0 1 1 1 a", "77 0 0 0 0 0 1 1 a", "77 0 0 0 0 1 1 99 a", "77 0 0 900 0 1 1 1 a", "77 0 0 0"})
+		CHECK(not box_set::parse_shared(bad, 77));
+	{
+		box_set s; // a full layout stays under the length limit of the log
+		s.found("20260101-120000", level_pose{}, some_box());
+		while (s.add(std::string(60, 'n'), some_box()))
+			;
+		CHECK(s.boxes().size() == box_set::max_boxes and s.shared().size() < 3000);
+	}
+
 	{ // limits, names, removing
 		box_set s;
 		for (size_t i = 0; i < box_set::max_boxes; ++i)

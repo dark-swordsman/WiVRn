@@ -425,6 +425,9 @@ void scenes::stream::gui_settings(float)
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .start_scan_recording = [this](bool find) {
 		        start_scan(find, false); },
+	        .add_shared_boxes = [this] {
+		        pending_things = time(nullptr);
+		        spdlog::info("scanthings get {}", pending_things); },
 	        .check_points = [this] {
 		        tool = room_tool{.what = room_tool::kind::points};
 		        spdlog::info("scanpoints start");
@@ -936,6 +939,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 {
 	check_found_room();
 	update_auto_find(predicted_display_time);
+	share_boxes(predicted_display_time);
 
 	if (auto new_status = next_gui_status.load(); new_status != gui_status)
 	{

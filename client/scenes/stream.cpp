@@ -1457,6 +1457,7 @@ void scenes::stream::check_saved_room()
 		pending_save = 0;
 		auto & config = application::get_config();
 		config.boxes.room_saved(p->first);
+		shared_boxes.clear();
 		config.save();
 		finder.found();
 		spdlog::info("Saved room {}, {} boxes in this layout", p->first, config.boxes.boxes().size());
@@ -1500,6 +1501,7 @@ void scenes::stream::check_found_room()
 	if (auto p = room_place(id))
 		std::tie(room, place) = *p;
 	const auto unsure = config.boxes.found(room, place, box);
+	shared_boxes.clear(); // the recorder may have been restarted: tell it again
 	if (not scan or not scan->automatic)
 		config.box_enabled = true;
 	config.save();
@@ -1520,6 +1522,43 @@ void scenes::stream::check_found_room()
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
+}
+
+// Tells the PC about the boxes after a find and when they change, and adds the rectangles it was asked for
+void scenes::stream::share_boxes(XrTime now)
+{
+	if (now - shared_time < 1'000'000'000)
+		return;
+	shared_time = now;
+	auto & config = application::get_config();
+	if (auto boxes = config.boxes.shared(); not boxes.empty() and boxes != shared_boxes)
+	{
+		spdlog::info("scanthings {}", boxes);
+		shared_boxes = std::move(boxes);
+	}
+
+	if (pending_things == 0)
+		return;
+	long long id = 0;
+	int count = 0;
+	if (sscanf(pc_property("debug.roomscan.things").c_str(), "%lld %d", &id, &count) != 2 or id != pending_things)
+	{
+		if (time(nullptr) - pending_things > 8)
+		{
+			pending_things = 0;
+			show_toast(_("No answer from the PC"), true);
+		}
+		return;
+	}
+	pending_things = 0;
+	int added = 0;
+	for (int i = 0; i < std::min<int>(count, box_set::max_boxes); ++i)
+		if (auto b = box_set::parse_shared(pc_property(fmt::format("debug.roomscan.thing.{}", i).c_str()), id))
+			added += config.boxes.add_shared(*b);
+	spdlog::info("Added {} of {} rectangles from the PC", added, count);
+	if (added)
+		config.save();
+	show_toast(count < 0 ? _("The room service on the PC is not running") : added ? fmt::format(_F("Boxes added from the PC: {}"), added) : _("Nothing new on the PC"), true);
 }
 
 bool scenes::stream::update_scan(XrTime now)

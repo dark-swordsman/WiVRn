@@ -241,6 +241,11 @@ private:
 	int64_t pending_room = 0;
 	int64_t pending_save = 0; // the same for "Save as my room"
 	void check_saved_room();
+	// Boxes shared with other programs on the PC, through its room service
+	std::string shared_boxes; // what the PC was told last
+	XrTime shared_time = 0;
+	int64_t pending_things = 0; // waiting for its rectangles
+	void share_boxes(XrTime now);
 	uint32_t pending_stage = 0; // stage_changes at that time: an answer in older coordinates is worthless
 
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings

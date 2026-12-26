@@ -960,6 +960,18 @@ void settings_passthrough_box(const settings_context & ctx)
 	        .disabled_tooltip = fmt::format(_F("At most {} boxes in a layout."), box_set::max_boxes),
 	});
 
+	if (ctx.add_shared_boxes and status)
+		list.push_back({
+		        .id = "##box_shared",
+		        .label = _("Boxes from the PC"),
+		        .description = _("Adds the rectangles that were named on the PC, such as monitors. Boxes with the same name stay as they are."),
+		        .ui = ui_kind::button,
+		        .button_label = _("Add"),
+		        .on_click = ctx.add_shared_boxes,
+		        .enabled = [&set, full] { return set.place_valid and not full; },
+		        .disabled_tooltip = full ? fmt::format(_F("At most {} boxes in a layout."), box_set::max_boxes) : _("Use Find my room first."),
+		});
+
 	ui::page_header(_("Passthrough boxes"), _("See your real piano, desk or other things while in VR."));
 	render_settings(ctx, "##passthrough_box", list);
 	// A layout or box may be gone now: show the rest from the next frame on
