@@ -25,10 +25,10 @@ index 242c6d56..e6974bd5 100644
 +	out_color = vec4(r, g, b, texture(tex_sampler, in_guv).a);
  }
 diff --git a/src/xrt/compositor/main/comp_renderer.c b/src/xrt/compositor/main/comp_renderer.c
-index 9250e05f..1d246746 100644
+index 9250e05f..de73be6e 100644
 --- a/src/xrt/compositor/main/comp_renderer.c
 +++ b/src/xrt/compositor/main/comp_renderer.c
-@@ -711,6 +711,16 @@ requires_present_acquire_wait(struct comp_renderer *r)
+@@ -711,6 +711,17 @@ requires_present_acquire_wait(struct comp_renderer *r)
  	return true;
  }
  
@@ -36,16 +36,17 @@ index 9250e05f..1d246746 100644
 +extern struct sim_capture
 +{
 +	uint32_t magic, width, height;
-+	uint32_t want, done, pad;
++	uint32_t want, done, app_frames;
 +	int64_t time_ns;
 +	struct xrt_pose poses[2];
 +	struct xrt_fov fovs[2];
++	uint32_t inputs;
 +} sim_view;
 +
  static XRT_CHECK_RESULT VkResult
  renderer_submit_queue(struct comp_renderer *r, VkCommandBuffer cmd, VkPipelineStageFlags pipeline_stage_flag)
  {
-@@ -984,6 +994,11 @@ dispatch_graphics(struct comp_renderer *r,
+@@ -984,6 +995,11 @@ dispatch_graphics(struct comp_renderer *r,
  	    eye_poses,                 //
  	    render->r->view_count);    //
  
@@ -57,7 +58,7 @@ index 9250e05f..1d246746 100644
  	// Does everything.
  	chl_frame_state_gfx_default_pipeline( //
  	    frame_state,                      //
-@@ -1128,7 +1143,7 @@ comp_renderer_draw(struct comp_renderer *r)
+@@ -1128,7 +1144,7 @@ comp_renderer_draw(struct comp_renderer *r)
  	const uint32_t view_count = c->nr.view_count;
  	enum comp_target_fov_source fov_source = COMP_TARGET_FOV_SOURCE_DISTORTION;
  
@@ -81,10 +82,10 @@ index 22e25808..30f2fb81 100644
  	if (debug_get_bool_option_force_nvidia()) {
  		s->target_identifier = "x11_direct_nvidia";
 diff --git a/src/xrt/compositor/main/comp_window_debug_image.c b/src/xrt/compositor/main/comp_window_debug_image.c
-index 6a12c84e..32247e65 100644
+index 6a12c84e..a90c69d5 100644
 --- a/src/xrt/compositor/main/comp_window_debug_image.c
 +++ b/src/xrt/compositor/main/comp_window_debug_image.c
-@@ -13,6 +13,51 @@
+@@ -13,6 +13,54 @@
  #include "util/u_pretty_print.h"
  
  #include "main/comp_window.h"
@@ -111,11 +112,12 @@ index 6a12c84e..32247e65 100644
 +struct sim_capture
 +{
 +	uint32_t magic, width, height;
-+	uint32_t want, done, pad;
++	uint32_t want, done, app_frames;
 +	int64_t time_ns;
 +	// Where the eyes were for this picture, filled in by the renderer
 +	struct xrt_pose poses[2];
 +	struct xrt_fov fovs[2];
++	uint32_t inputs;
 +};
 +#define SIM_PIXELS_OFFSET 4096
 +#define SIM_READERS 3
@@ -133,10 +135,12 @@ index 6a12c84e..32247e65 100644
 +};
 +
 +struct sim_capture sim_view; // see comp_renderer.c
++extern uint32_t *sim_app_frames;
++extern uint32_t *sim_inputs;
  
  
  /*
-@@ -41,6 +86,12 @@ struct debug_image_target
+@@ -41,6 +89,12 @@ struct debug_image_target
  	//! Compositor frame pacing helper.
  	struct u_pacing_compositor *upc;
  
@@ -149,7 +153,7 @@ index 6a12c84e..32247e65 100644
  	// So we know we can free Vulkan resources safely.
  	bool has_init_vulkan;
  };
-@@ -198,6 +249,128 @@ target_acquire(struct comp_target *ct, uint32_t *out_index)
+@@ -198,6 +252,130 @@ target_acquire(struct comp_target *ct, uint32_t *out_index)
  	return VK_SUCCESS;
  }
  
@@ -222,6 +226,8 @@ index 6a12c84e..32247e65 100644
 +	}
 +	pthread_detach(thread);
 +	dit->sim_ready = true;
++	sim_app_frames = &dit->sim[0].map->app_frames;
++	sim_inputs = &dit->sim[0].map->inputs;
 +	for (int i = 0; i < SIM_READERS; i++) {
 +		dit->sim[i].map->width = dit->base.width;
 +		dit->sim[i].map->height = dit->base.height;
@@ -278,7 +284,7 @@ index 6a12c84e..32247e65 100644
  static VkResult
  target_present(struct comp_target *ct,
                 struct vk_bundle_queue *present_queue,
-@@ -214,6 +387,8 @@ target_present(struct comp_target *ct,
+@@ -214,6 +392,8 @@ target_present(struct comp_target *ct,
  
  	assert(index == dit->index);
  
@@ -288,12 +294,31 @@ index 6a12c84e..32247e65 100644
  
  	// For error checking.
 diff --git a/src/xrt/compositor/multi/comp_multi_compositor.c b/src/xrt/compositor/multi/comp_multi_compositor.c
-index b542b606..a3e15a40 100644
+index b542b606..0909972e 100644
 --- a/src/xrt/compositor/multi/comp_multi_compositor.c
 +++ b/src/xrt/compositor/multi/comp_multi_compositor.c
-@@ -615,9 +615,14 @@ multi_compositor_discard_frame(struct xrt_compositor *xc, int64_t frame_id)
+@@ -606,6 +606,16 @@ multi_compositor_begin_frame(struct xrt_compositor *xc, int64_t frame_id)
+ 	return XRT_SUCCESS;
+ }
+ 
++// Simulated headset: how often the app went through its loop, for the test script. Set in comp_window_debug_image.c
++uint32_t *sim_app_frames = NULL;
++static void
++sim_count_frame(void)
++{
++	if (sim_app_frames != NULL) {
++		__atomic_add_fetch(sim_app_frames, 1, __ATOMIC_RELEASE);
++	}
++}
++
+ static xrt_result_t
+ multi_compositor_discard_frame(struct xrt_compositor *xc, int64_t frame_id)
+ {
+@@ -614,10 +624,16 @@ multi_compositor_discard_frame(struct xrt_compositor *xc, int64_t frame_id)
+ 	struct multi_compositor *mc = multi_compositor(xc);
  	int64_t now_ns = os_monotonic_get_ns();
  
++	sim_count_frame();
  	os_mutex_lock(&mc->msc->list_and_timing_lock);
 -	u_pa_mark_discarded(mc->upa, frame_id, now_ns);
 +	// Simulated headset: when the app starts a new frame without ending this one, a Quest keeps showing the
@@ -308,7 +333,7 @@ index b542b606..a3e15a40 100644
  	os_mutex_unlock(&mc->msc->list_and_timing_lock);
  
  	return XRT_SUCCESS;
-@@ -775,6 +780,31 @@ multi_compositor_layer_equirect2(struct xrt_compositor *xc,
+@@ -775,9 +791,35 @@ multi_compositor_layer_equirect2(struct xrt_compositor *xc,
  	return XRT_SUCCESS;
  }
  
@@ -340,7 +365,19 @@ index b542b606..a3e15a40 100644
  static xrt_result_t
  multi_compositor_layer_commit(struct xrt_compositor *xc, xrt_graphics_sync_handle_t sync_handle)
  {
-@@ -1001,6 +1031,10 @@ multi_compositor_create(struct multi_system_compositor *msc,
++	sim_count_frame();
+ 	COMP_TRACE_MARKER();
+ 
+ 	struct multi_compositor *mc = multi_compositor(xc);
+@@ -826,6 +868,7 @@ multi_compositor_layer_commit_with_semaphore(struct xrt_compositor *xc,
+                                              struct xrt_compositor_semaphore *xcsem,
+                                              uint64_t value)
+ {
++	sim_count_frame();
+ 	COMP_TRACE_MARKER();
+ 
+ 	struct multi_compositor *mc = multi_compositor(xc);
+@@ -1001,6 +1044,10 @@ multi_compositor_create(struct multi_system_compositor *msc,
  	mc->base.base.layer_cylinder = multi_compositor_layer_cylinder;
  	mc->base.base.layer_equirect1 = multi_compositor_layer_equirect1;
  	mc->base.base.layer_equirect2 = multi_compositor_layer_equirect2;
@@ -392,6 +429,32 @@ index 8b17013c..c7960d3a 100644
 +
  	// Distortion information, fills in xdev->compute_distortion().
  	u_distortion_mesh_set_none(&rh->base);
+ 
+diff --git a/src/xrt/drivers/remote/r_hub.c b/src/xrt/drivers/remote/r_hub.c
+index 59b43b7c..623fd78e 100644
+--- a/src/xrt/drivers/remote/r_hub.c
++++ b/src/xrt/drivers/remote/r_hub.c
+@@ -313,6 +313,10 @@ read_one(struct r_hub *r, struct r_remote_data *data)
+ 	return 0;
+ }
+ 
++// Simulated headset: how many states have arrived, for the test script. Set in comp_window_debug_image.c
++uint32_t *sim_inputs = NULL;
++static uint32_t sim_count = 0;
++
+ static void *
+ run_thread(void *ptr)
+ {
+@@ -346,6 +350,10 @@ run_thread(void *ptr)
+ 			}
+ 
+ 			r->latest = data;
++			sim_count++;
++			if (sim_inputs != NULL) {
++				__atomic_store_n(sim_inputs, sim_count, __ATOMIC_RELEASE);
++			}
+ 		}
+ 	}
  
 diff --git a/src/xrt/state_trackers/oxr/oxr_api_passthrough.c b/src/xrt/state_trackers/oxr/oxr_api_passthrough.c
 index cfd6d658..ac1cd753 100644

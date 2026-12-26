@@ -24,6 +24,8 @@ if [ -z "$FULL_SPEED" ]; then
     limit=(systemd-run --user --scope --quiet --collect -p CPUQuota=${n}00% -p CPUWeight=idle -p IOWeight=1 -p MemoryHigh=10G
            taskset -c "$cores" chrt --idle 0 ionice -c 3)
 fi
-exec "${limit[@]}" ./gradlew --no-daemon -Psuffix=.pianobox -Pwivrn_app_name="WiVRn Piano" \
+cache=()
+if command -v ccache > /dev/null; then cache=(-Pcompiler_launcher="$(command -v ccache)"); fi      # a second copy of the source builds much faster
+exec "${limit[@]}" ./gradlew --no-daemon "${cache[@]}" -Psuffix=.pianobox -Pwivrn_app_name="WiVRn Piano" \
     -Pwivrn_version="26.11-piano${PIANO_REV:-1}" -Pwivrn_versionCode="${PIANO_REV:-1}" \
     assembleRelease "$@"

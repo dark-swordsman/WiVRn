@@ -23,10 +23,13 @@
 #include "wivrn_packets.h"
 #include "wivrn_sockets.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -45,57 +48,75 @@ static XrTime now()
 	return t.tv_sec * 1'000'000'000ll + t.tv_nsec;
 }
 
-static glm::vec3 world(glm::vec3 o, glm::vec3 d)
+// RGBA, see raw_decoder.cpp. One line at a time, one thing at a time, so the compiler can work on 8 pixels at once
+// Every pixel is used four times: it only has to follow the head and be recognisable, but the app works with the full size
+static void draw(std::vector<uint8_t> & out, int full, const XrPosef & pose, const XrFovf & fov)
 {
-	float best = 1e9;
-	glm::vec3 colour = glm::mix(glm::vec3{0.75, 0.55, 0.75}, glm::vec3{0.08, 0.1, 0.3}, std::sqrt(std::max(d.y, 0.f)));
-	const auto shade = [&](float t, glm::vec3 c, glm::vec3 n) {
-		if (t < 0.05f or t > best)
-			return;
-		best = t;
-		const float light = 0.45f + 0.55f * std::max(0.f, glm::dot(n, glm::vec3{0.4, 0.8, 0.45}));
-		colour = glm::mix(c * light, glm::vec3{0.75, 0.55, 0.75}, 1 - std::exp(-t * 0.05f));
-	};
-	if (d.y < -1e-4f)
-	{
-		const float t = -o.y / d.y;
-		const glm::vec3 p = o + d * t;
-		shade(t, (int(std::floor(p.x)) + int(std::floor(p.z))) & 1 ? glm::vec3{0.25, 0.3, 0.4} : glm::vec3{0.5, 0.55, 0.65}, {0, 1, 0});
-	}
-	for (int i = 0; i < 8; ++i)
-	{
-		const float a = i * float(M_PI) / 4;
-		const glm::vec3 c{6 * std::sin(a), 1.2f + (i & 1), -6 * std::cos(a)};
-		const float r = i & 1 ? 0.7 : 1.2;
-		const glm::vec3 oc = o - c;
-		const float b = glm::dot(oc, d), disc = b * b - glm::dot(oc, oc) + r * r;
-		if (disc < 0)
-			continue;
-		const float t = -b - std::sqrt(disc);
-		shade(t, 0.5f + 0.4f * glm::vec3{std::sin(i * 1.f), std::sin(i * 2.f + 1), std::sin(i * 3.f + 2)}, (oc + d * t) / r);
-	}
-	return colour;
-}
-
-// RGBA, see raw_decoder.cpp
-static void draw(std::vector<uint8_t> & out, int size, const XrPosef & pose, const XrFovf & fov)
-{
-	out.resize(size * size * 4);
-	const glm::quat q(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z);
-	const glm::mat3 m = glm::mat3_cast(q);
+	out.resize(full * full * 4);
+	const int size = full / 2;
+	const glm::mat3 m = glm::mat3_cast(glm::quat(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z));
 	const glm::vec3 o{pose.position.x, pose.position.y, pose.position.z};
 	const float l = std::tan(fov.angleLeft), r = std::tan(fov.angleRight), u = std::tan(fov.angleUp), b = std::tan(fov.angleDown);
-	uint8_t * p = out.data();
+	struct sphere
+	{
+		glm::vec3 from, colour;
+		float radius, c;
+	};
+	std::array<sphere, 8> spheres;
+	for (int i = 0; i < 8; ++i)
+	{
+		const float a = i * float(M_PI) / 4, radius = i & 1 ? 0.7 : 1.2;
+		const glm::vec3 from = o - glm::vec3{6 * std::sin(a), 1.2f + (i & 1), -6 * std::cos(a)};
+		spheres[i] = {from, 0.5f + 0.4f * glm::vec3{std::sin(i * 1.f), std::sin(i * 2.f + 1), std::sin(i * 3.f + 2)}, radius, glm::dot(from, from) - radius * radius};
+	}
+	const glm::vec3 haze{0.75, 0.55, 0.75}, top{0.08, 0.1, 0.3}, sun{0.4, 0.8, 0.45};
+	std::vector<float> lines(size * 7);
+	float * dx = lines.data(), *dy = dx + size, *dz = dy + size, *best = dz + size, *cr = best + size, *cg = cr + size, *cb = cg + size;
 	for (int y = 0; y < size; ++y)
+	{
+		const float v = u + (b - u) * (y + 0.5f) / size;
+#pragma GCC ivdep
 		for (int x = 0; x < size; ++x)
 		{
-			const glm::vec3 d = glm::normalize(m * glm::vec3{l + (r - l) * (x + 0.5f) / size, u + (b - u) * (y + 0.5f) / size, -1});
-			const glm::vec3 c = glm::clamp(world(o, d), 0.f, 1.f) * 255.f;
-			*p++ = c.r;
-			*p++ = c.g;
-			*p++ = c.b;
-			*p++ = 255;
+			const float h = l + (r - l) * (x + 0.5f) / size, n = 1 / std::sqrt(h * h + v * v + 1);
+			dx[x] = (m[0].x * h + m[1].x * v - m[2].x) * n;
+			dy[x] = (m[0].y * h + m[1].y * v - m[2].y) * n;
+			dz[x] = (m[0].z * h + m[1].z * v - m[2].z) * n;
+			// Floor or sky
+			const bool down = dy[x] < -1e-4f;
+			const float t = down ? -o.y / dy[x] : 1e9f;
+			const float sky = std::sqrt(std::max(dy[x], 0.f)), light = 0.45f + 0.55f * sun.y, fog = down ? 1 - std::exp(-t * 0.05f) : sky;
+			const int tile = (int(std::floor(o.x + dx[x] * std::min(t, 1e4f))) + int(std::floor(o.z + dz[x] * std::min(t, 1e4f)))) & 1;
+			best[x] = t;
+			cr[x] = down ? (tile ? 0.25f : 0.5f) * light * (1 - fog) + haze.x * fog : haze.x * (1 - fog) + top.x * fog;
+			cg[x] = down ? (tile ? 0.3f : 0.55f) * light * (1 - fog) + haze.y * fog : haze.y * (1 - fog) + top.y * fog;
+			cb[x] = down ? (tile ? 0.4f : 0.65f) * light * (1 - fog) + haze.z * fog : haze.z * (1 - fog) + top.z * fog;
 		}
+		for (const sphere & s: spheres)
+		{
+			// Skip a sphere whose cone misses the line: its middle is far from the plane through the eye and the line
+			glm::vec3 normal = glm::normalize(glm::cross(m * glm::vec3{0, v, -1}, m[0]));
+			if (std::abs(glm::dot(normal, s.from)) > s.radius)
+				continue;
+#pragma GCC ivdep
+			for (int x = 0; x < size; ++x)
+			{
+				const float q = s.from.x * dx[x] + s.from.y * dy[x] + s.from.z * dz[x], disc = q * q - s.c, t = -q - std::sqrt(std::max(disc, 0.f));
+				const bool hit = (disc >= 0) & (t >= 0.05f) & (t <= best[x]);
+				const float facing = ((s.from.x + dx[x] * t) * sun.x + (s.from.y + dy[x] * t) * sun.y + (s.from.z + dz[x] * t) * sun.z) / s.radius;
+				const float light = 0.45f + 0.55f * std::max(0.f, facing), fog = 1 - std::exp(-t * 0.05f);
+				best[x] = hit ? t : best[x];
+				cr[x] = hit ? s.colour.x * light * (1 - fog) + haze.x * fog : cr[x];
+				cg[x] = hit ? s.colour.y * light * (1 - fog) + haze.y * fog : cg[x];
+				cb[x] = hit ? s.colour.z * light * (1 - fog) + haze.z * fog : cb[x];
+			}
+		}
+		uint32_t * p = reinterpret_cast<uint32_t *>(out.data()) + y * 2 * full;
+#pragma GCC ivdep
+		for (int x = 0; x < size; ++x)
+			p[2 * x] = p[2 * x + 1] = uint32_t(std::clamp(cr[x], 0.f, 1.f) * 255.f) | uint32_t(std::clamp(cg[x], 0.f, 1.f) * 255.f) << 8 | uint32_t(std::clamp(cb[x], 0.f, 1.f) * 255.f) << 16 | 0xff000000u;
+		memcpy(p + full, p, full * 4);
+	}
 }
 
 int main(int argc, char ** argv)
@@ -176,7 +197,12 @@ int main(int argc, char ** argv)
 		}
 	});
 
+	std::array<std::vector<uint8_t>, 2> pictures;
+	to_headset::video_stream_data_shard::view_info_t drawn{};
+	bool still = false, was_still = false;
+	XrPosef head{};
 	auto next = std::chrono::steady_clock::now();
+	uint64_t sent = 0;
 	for (uint64_t frame = 0; not quit; ++frame)
 	{
 		next += std::chrono::microseconds(1'000'000 / fps);
@@ -194,7 +220,7 @@ int main(int argc, char ** argv)
 		{
 			if (device.device != device_id::HEAD)
 				continue;
-			const auto & p = device.pose;
+			const auto & p = head = device.pose;
 			const glm::quat q(p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z);
 			for (int i = 0; i < 2; ++i)
 			{
@@ -208,10 +234,15 @@ int main(int argc, char ** argv)
 		}
 
 		const XrTime begin = now();
-		std::array<std::vector<uint8_t>, 2> pictures;
-		std::thread right([&] { draw(pictures[1], size, view.pose[1], view.fov[1]); });
-		draw(pictures[0], size, view.pose[0], view.fov[0]);
-		right.join();
+		if (still = memcmp(&view.pose, &drawn.pose, sizeof(view.pose)) == 0 and memcmp(&view.fov, &drawn.fov, sizeof(view.fov)) == 0; not still)
+			for (int eye = 0; eye < 2; ++eye)
+				draw(pictures[eye], size, view.pose[eye], view.fov[eye]);
+		drawn = view;
+		if (still and was_still and frame % 3)
+			continue; // Nothing new: ten pictures a second are enough
+		if (still and not was_still)
+			printf("still %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n", head.position.x, head.position.y, head.position.z, head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w); // For the test script: the picture has caught up with the head
+		was_still = still;
 
 		try
 		{
@@ -222,7 +253,7 @@ int main(int argc, char ** argv)
 				{
 					to_headset::video_stream_data_shard shard{};
 					shard.stream_item_idx = eye;
-					shard.frame_idx = frame;
+					shard.frame_idx = sent;
 					shard.shard_idx = i;
 					shard.payload = left.first(std::min<size_t>(left.size(), to_headset::video_stream_data_shard::max_payload_size));
 					left = left.subspan(shard.payload.size());
@@ -233,6 +264,7 @@ int main(int argc, char ** argv)
 					socket.send(std::move(shard));
 				}
 			}
+			++sent;
 		}
 		catch (std::exception & e)
 		{
