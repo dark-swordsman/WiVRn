@@ -8,10 +8,12 @@ import cv2, numpy as np
 from headset import Capture, rotate
 
 
+RAYS = {}
 def corner(room, moves, size=(640, 360)):
     """the room from a high corner: headset, what it looks at, controllers"""
     cp = room.cp; w, t = size; eye = np.array([2.05, 2.4, 1.85]); f = np.array([-.35, .75, -1.0])-eye; f /= np.linalg.norm(f); r = np.cross(f, [0, 1, 0]); r /= np.linalg.norm(r); u = np.cross(r, f); k = t/2/np.tan(.62)
-    y, x = np.mgrid[:t, :w]; d = f+((x-w/2+.5)/k)[..., None]*r+((t/2-y-.5)/k)[..., None]*u; im = np.ascontiguousarray((room.draw(room.to_headset(eye), cp.asarray(room.to_headset(d)-room.shift, 'f4'))[0][..., ::-1]*255).astype('u1').get())
+    if RAYS.get('for') != (size, room.yaw): y, x = np.mgrid[:t, :w]; d = f+((x-w/2+.5)/k)[..., None]*r+((t/2-y-.5)/k)[..., None]*u; RAYS.update({'for': (size, room.yaw), 'rays': cp.asarray(room.to_headset(d)-room.shift, 'f4')})
+    im = np.ascontiguousarray((room.draw(room.to_headset(eye), RAYS['rays'])[0][..., ::-1]*255).astype('u1').get())
     def at(p): q = room.to_room(p)-eye; z = np.maximum(q@f, .05); return np.stack([q@r/z*k+w/2, t/2-q@u/z*k], -1)
     head, look, hands = moves[:3], moves[3:7], [(moves[7:10], moves[10:14]), (moves[14:17], moves[17:21])]
     def line(a, b, c, n=1): (ax, ay), (bx, by) = at(np.array([a, b])).round().astype(int).tolist(); cv2.line(im, (ax, ay), (bx, by), c, n, cv2.LINE_AA)
