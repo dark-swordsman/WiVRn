@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the headset app in the simulated headset. Usage: test.py [-j jobs] [-l] [--record] [--live folder] [name ...]
 Each test starts its own headset. Pictures and logs of the last run: build-sim/run/<test>/"""
-import argparse, math, os, socket, struct, subprocess as sp, sys, threading, time, traceback
+import argparse, pathlib, json, math, os, socket, struct, subprocess as sp, sys, threading, time, traceback
 from headset import *
 TESTS = {}
 def test(f): TESTS[f.__name__] = f; return f
@@ -86,7 +86,7 @@ def stream():
 @test
 def box_marking():
     """mark the piano with three touches, adjust, save; the cut-out must be exactly there"""
-    h = ready(); page(h, 'Piano box'); h.click('Mark the piano'); h.wait('to foveation_settings'); yaw = .25; c, s = math.cos(yaw), math.sin(yaw); at = lambda x, z: np.array([x*c+z*s, .74, -.75-x*s+z*c]); corners = [at(-.65, 0), at(.65, 0), at(.1, -.3)]
+    h = ready(); page(h, 'Boxes'); h.click('Mark a new box'); h.wait('to foveation_settings'); yaw = .25; c, s = math.cos(yaw), math.sin(yaw); at = lambda x, z: np.array([x*c+z*s, .74, -.75-x*s+z*c]); corners = [at(-.65, 0), at(.65, 0), at(.1, -.3)]
     h.move(.3, head=[0, 1.5, .1], look=(0, -35))
     for k, q in enumerate(corners): h.move(.4, right=q, right_rot=quat(0, -30)); time.sleep(.2); k == 1 and save(h, 'marking'); h.press('right', 'a')
     time.sleep(.3); h.push('right', 1, .4); h.push('left', -1, .3); save(h, 'adjusting'); h.move(.2, right=[.3, .9, .2]); mark = h.mark(); h.press('right', 'a'); h.wait('Passthrough box saved', mark); h.wait('to hidden', mark); time.sleep(.8); b = saved_box(h)
@@ -96,9 +96,9 @@ def box_marking():
 @test
 def box_cancel():
     """B while marking keeps the old box"""
-    h = ready(BOX); old = saved_box(h); page(h, 'Piano box'); h.click('Mark the piano'); h.wait('to foveation_settings'); h.move(.2, right=[1, 1, -1]); h.press('right', 'a'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(saved_box(h) == old, 'the box is unchanged')
+    h = ready(BOX); old = saved_box(h); page(h, 'Boxes'); h.show('Mark it again', (900, 600)); h.click('Mark it again'); h.wait('to foveation_settings'); h.move(.2, right=[1, 1, -1]); h.press('right', 'a'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(saved_box(h) == old, 'the box is unchanged')
     # too small: the second corner on top of the first is refused
-    h.click('Mark the piano'); h.wait('to foveation_settings', m); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); time.sleep(.3); check(saved_box(h) == old and not h.seen('box saved'), 'a box without a size is refused')
+    time.sleep(.3); h.show('Mark it again', (900, 600)); h.click('Mark it again'); h.wait('to foveation_settings', m); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); time.sleep(.3); check(saved_box(h) == old and not h.seen('box saved'), 'a box without a size is refused')
 
 @test
 def box_shown():
@@ -115,7 +115,7 @@ def start_scan(h, button='Record'): page(h, 'Debug'); m = h.mark(); h.click(butt
 @test
 def scan_record():
     """recording: countdown, frame numbers and head positions, and only A ends it"""
-    h = ready(BOX); m, q = start_scan(h); check(q[6] == 'scan' and int(q[1]) >= 3600, 'recording with a limit of an hour'); time.sleep(1); check(not h.seen('scanrec stop', m), 'counting down'); save(h, 'countdown'); time.sleep(2.5); h.move(.5, head=[.2, 1.5, .1], look=(10, -5)); time.sleep(.4); seen = 0
+    h = ready(BOX); m, q = start_scan(h); check(q[6] == 'scan' and int(q[1]) == 1800, 'recording with a limit of 30 minutes'); time.sleep(1); check(not h.seen('scanrec stop', m), 'counting down'); save(h, 'countdown'); time.sleep(2.5); h.move(.5, head=[.2, 1.5, .1], look=(10, -5)); time.sleep(.4); seen = 0
     for _ in range(10):
         p = h.picture(); n = [strip(p, e) for e in (0, 1)]; check(n[0] is not None and n[0] == n[1], f'the frame number can be read in both eyes: {n}'); r = [x for x in h.seen(r'scanpose (.*)', m) if int(x[1].split()[-1]) % 4096 == n[0]]
         if r: v = [float(x) for x in r[-1][1].split()]; near(v[3:6], p.poses[0][4:], .001, 'the log has the head position for that picture'); near(np.abs(np.dot(v[6:10], p.poses[0][:4])), 1, 1e-4, 'and its direction'); seen += 1
@@ -187,6 +187,7 @@ def fine_tune():
     time.sleep(.3); h.press('right', 'b'); v = [float(x) for x in h.wait('scanadjust (.*)', m)[1].split()]; near(v[:4], [0, .75, -.8, .3], 1e-3, 'the old place'); near(v[4:], [-.05, .75, -.85, .3+math.radians(10)], .003, 'a quarter of the movement and of the turn'); time.sleep(.3); near([saved_box(h)[k] for k in ('x', 'y', 'z', 'yaw')], v[4:], 1e-3, 'saved')
 
 
+
 def look_around(h, seconds, turns=1, middle=(0, 1.5, .3), yaw=(-60, 60)):
     """walk and turn, the way one records a room; turns: how often to look from one side to the other and back"""
     T = time.time(); begin = h.head.copy(), h.look.copy()
@@ -224,6 +225,9 @@ def replay():
     def follow(v):
         with h.lock: l, r = np.array(v[3:6]), np.array(v[10:13]); h.head = (l+r)/2; h.look = np.array(v[6:10])
     v = pc.replay('scan', R.SCANNER/'scans'/saved, 10, 8, seconds=12, follow=follow); check(v['ok'] and v['painted_m2'] > 5, f'{v["painted_m2"]:.0f} square metres painted from {v["frames"]} pictures'); time.sleep(.5); p = h.picture(); blue = (p.rgba[..., 2] > 60).mean(); check(blue > .1, f'the app shows the paint, on {blue*100:.0f} % of the picture'); h.press('right', 'b'); h.wait('scanrec cancel', m)
+
+exec(compile(pathlib.Path(__file__).with_name('test_boxes.py').read_text(), 'test_boxes.py', 'exec'))      # tests of piano12, in the names of this file
+
 
 def run(name):
     """one test, in this process"""

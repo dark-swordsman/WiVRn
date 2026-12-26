@@ -963,7 +963,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		}
 
 		// Marking, recording and the tools borrow foveation_settings: the menu must not open there next time
-		stored_gui_status = gui_status == stream_tab::foveation_settings ? stream_tab::settings : gui_status.load();
+		stored_gui_status = gui_status == stream_tab::foveation_settings ? stream_tab::settings : gui_status;
 		gui_status = new_status;
 
 		// The window was closed while marking the box: forget the new corners
