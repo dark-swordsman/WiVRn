@@ -1,7 +1,8 @@
 """A made-up room around the simulated headset, and the headset's connection to the PC, for running the real scanner (room-scan)
 against the app. Room: walls, furniture and a piano, drawn on the graphics card. Screen: what the headset would send as a screen
 recording, with the lens distortion the scanner expects. Pc: a private copy of room-scan with a stand-in for adb.
-As a command (used by the stand-in for adb): room.py screen | logcat"""
+Replay: a stored recording of a real headset, sent to the scanner again at the speed it was made. Only reads it.
+As a command (used by the stand-in for adb): room.py screen | logcat | replay <recording>"""
 import json, math, os, pathlib, re, shutil, socket, subprocess as sp, sys, threading, time
 RUN = pathlib.Path(os.environ.get('SIM_RUN', '.')); LENS = [1.1847, -.0124, -.3825, -.0099, -.1071]      # of a Quest 2, only used if room-scan has no lens.json
 SCANNER = pathlib.Path(os.environ.get('ROOM_SCAN', pathlib.Path.home()/'Projects/room-scan')); W, H = 1832, 1920
@@ -18,8 +19,19 @@ def logcat():
         if not part.endswith('\n'): time.sleep(.003); continue
         t, _, l = part.rstrip('\n').partition(' '); part = ''; l = re.sub(r'^\[[^]]*\] \[WiVRn\] \[(\w+)\] ', '', l); t = float(t)
         print(f'{time.strftime("%m-%d %H:%M:%S", time.localtime(t))}.{int(t%1*1000):03d}  4242  4243 I WiVRn : {l}', flush=True)
-if __name__ == '__main__' and sys.argv[1:] in (['screen'], ['logcat']):
-    try: globals()[sys.argv[1]]()
+def stored(folder):
+    """log lines of a recording, with their times in seconds from the first head position"""
+    out = []; first = None
+    for l in open(pathlib.Path(folder)/'poses.txt'):
+        if 'scanpose ' in l: v = l.split('scanpose ')[1].split(); t = (int(v[0])+int(v[1]))/1e9; first = first or t; out.append((t-first, l))
+        elif 'scanrec st' in l or 'scanfov' in l: out.append((out[-1][0] if out else 0., l))
+    return out
+def replay(folder):
+    """its video, at the speed it was made"""
+    f = pathlib.Path(folder)/'video.h264'; size = f.stat().st_size; length = stored(folder)[-1][0]; sent = 0; T = time.time(); f = open(f, 'rb')
+    while b := f.read(min(1 << 16, int(size*(time.time()-T+.05)/length)-sent)) if sent < size else b'': sent += len(b); sys.stdout.buffer.write(b); sys.stdout.flush(); time.sleep(.01)
+if __name__ == '__main__' and sys.argv[1:2] in (['screen'], ['logcat'], ['replay']):
+    try: globals()[sys.argv[1]](*sys.argv[2:])
     except (BrokenPipeError, KeyboardInterrupt, OSError): pass
     sys.exit()
 
@@ -75,8 +87,8 @@ def RAYS(k=[]):
 
 class Room:
     """x to the right, z backwards, y up, floor at 0. The piano stands where `piano` says: the same numbers as the app's box"""
-    def __init__(s, piano, yaw=0., shift=(0, 0, 0)):
-        import cupy; s.cp = cp = cupy; s.piano = piano; s.place(yaw, shift); p = piano; px = lambda x, y, z: turn(p['yaw'])@[x, y, z]+[p['x'], p['y'], p['z']]; w, d = p['width'], p['depth']; dark, wood, white = (.10, .09, .10), (.50, .33, .20), (.86, .85, .80)
+    def __init__(s, piano, yaw=0., shift=(0, 0, 0), note=None):
+        import cupy; s.note = note; s.cp = cp = cupy; s.piano = piano; s.place(yaw, shift); p = piano; px = lambda x, y, z: turn(p['yaw'])@[x, y, z]+[p['x'], p['y'], p['z']]; w, d = p['width'], p['depth']; dark, wood, white = (.10, .09, .10), (.50, .33, .20), (.86, .85, .80)
         B = [(px(0, -.05, -d/2), (w, .10, d), p['yaw'], dark), (px(0, .06, -d+.04), (w, .14, .05), p['yaw'], dark), (px(-w/2+.05, -.42, -d/2), (.05, .66, d*.8), p['yaw'], dark), (px(w/2-.05, -.42, -d/2), (.05, .66, d*.8), p['yaw'], dark), (px(0, .2, -d+.05), (.42, .26, .015), p['yaw'], white)]
         n = max(8, round((w-.12)/.0235)); keys = [(px((i-(n-1)/2)*.0235, .004, -.075), (.0215, .018, .14), p['yaw'], white) for i in range(n)]+[(px((i-n/2)*.0235, .012, -.105), (.011, .022, .085), p['yaw'], (.05, .05, .05)) for i in range(1, n) if i % 7 not in (0, 3)]
         s.keys = len(B), len(keys); B += keys
@@ -87,7 +99,10 @@ class Room:
             while x < 2.0: b = r.uniform(.025, .06); t = r.uniform(.18, .27); B.append(((x+b/2, y+t/2, -2.03), (b*.92, t, .06), 0, tuple(r.uniform(.15, .85, 3)))); x += b
         B += [((-1.0, 1.55, -2.385), (.7, .95, .03), 0, (.75, .62, .35)), ((.35, 1.75, -2.385), (.55, .55, .03), 0, (.35, .55, .60)), ((-2.185, 1.6, -.9), (.03, .8, 1.1), 0, (.62, .40, .45)), ((.1, .006, .4), (1.9, .012, 1.4), .05, (.55, .25, .22)), ((-.35, .23, -.05), (.42, .46, .32), .25, (.22, .20, .20)), ((-1.9, .5, -1.9), (.34, 1.0, .34), .5, (.30, .50, .30)), ((-1.9, 1.15, -1.9), (.55, .35, .55), .2, (.22, .48, .22))]
         s.boxes = B; s.size = np.array([-2.2, 0, -2.4]), np.array([2.2, 2.5, 2.0]); f = lambda x: cp.asarray(np.array(x), 'f4'); s.c, s.h, s.col = f([b[0] for b in B]), f([b[1] for b in B])/2, f([b[3] for b in B]); s.m = f([turn(b[2]).T for b in B]); s.tex = cp.stack([cp.asarray(pattern(i)) for i in range(6)])
-    def place(s, yaw=0., shift=(0, 0, 0)): s.yaw, s.shift = yaw, np.array(shift, float)            # where the room is in the headset's coordinates: turned, then shifted
+    def place(s, yaw=0., shift=(0, 0, 0)):
+        """where the room is in the headset's coordinates: turned, then shifted"""
+        s.yaw, s.shift = yaw, np.array(shift, float)
+        if s.note: s.note.with_suffix('.new').write_text(json.dumps([yaw, *map(float, shift)])); s.note.with_suffix('.new').rename(s.note)       # for view.py
     def to_headset(s, p): return np.asarray(p, float)@turn(s.yaw).T+s.shift
     def to_room(s, p): return (np.asarray(p, float)-s.shift)@turn(s.yaw)
     def box(s): v = s.to_headset([s.piano[k] for k in 'xyz']); return dict(s.piano, x=v[0], y=v[1], z=v[2], yaw=s.piano['yaw']+s.yaw)
@@ -155,4 +170,17 @@ class Pc:
             if (m := re.search(r'status: (failed.*)|(error:.*)', t)) and 'failed' not in pattern: raise AssertionError(f'the recorder says: {m[0]}')
             if time.time() > end: raise AssertionError(f'the recorder did not say "{pattern}" in {timeout:.0f} s; it said: {t[-300:]}')
             time.sleep(.05)
+    def replay(s, mode, folder, *args, seconds=1e9, follow=None):
+        """live.py on a stored recording. follow: called with the head position of every line, so the simulated headset can go the same way"""
+        out = s.dir/'replayed'; shutil.rmtree(out, ignore_errors=True); out.mkdir(); p = sp.Popen([SCANNER/'.venv/bin/python', s.dir/'live.py', mode, out, 'x', *map(str, args)], env=dict(s.env, SIM_REPLAY=str(folder)), cwd=s.dir, stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(out/'error.log', 'w'), text=True); s.h.procs.append(p); T = time.time()
+        def feed():
+            try:
+                for t, l in stored(folder):
+                    if t > seconds: v = l.split('scanpose ')[1].split(); p.stdin.write(f'scanrec stop {int(v[0])+int(v[1])}\n'); break
+                    time.sleep(max(0, T+t-time.time())); p.stdin.write(l); p.stdin.flush(); follow and 'scanpose ' in l and follow([float(x) for x in l.split('scanpose ')[1].split()])
+                p.stdin.close()
+            except (BrokenPipeError, ValueError): pass
+        threading.Thread(target=feed, daemon=True).start(); text = p.stdout.read(); p.wait(60); lines = text.strip().splitlines()
+        if not lines: raise AssertionError(f'the scanner stopped, see {out}/error.log')
+        return json.loads(lines[-1])
     def scans(s): return sorted((s.dir/'scans').glob('*'))

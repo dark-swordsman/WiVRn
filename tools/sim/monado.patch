@@ -81,16 +81,18 @@ index 22e25808..30f2fb81 100644
  	if (debug_get_bool_option_force_nvidia()) {
  		s->target_identifier = "x11_direct_nvidia";
 diff --git a/src/xrt/compositor/main/comp_window_debug_image.c b/src/xrt/compositor/main/comp_window_debug_image.c
-index 6a12c84e..9096c2d5 100644
+index 6a12c84e..c43c2be9 100644
 --- a/src/xrt/compositor/main/comp_window_debug_image.c
 +++ b/src/xrt/compositor/main/comp_window_debug_image.c
-@@ -13,6 +13,34 @@
+@@ -13,6 +13,51 @@
  #include "util/u_pretty_print.h"
  
  #include "main/comp_window.h"
 +#include "vk/vk_cmd_pool.h"
 +
 +#include <fcntl.h>
++#include <pthread.h>
++#include <semaphore.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include <sys/mman.h>
@@ -101,6 +103,8 @@ index 6a12c84e..9096c2d5 100644
 + *
 + * Simulated headset: hands pictures to another program through a shared file, $SIM_CAPTURE.
 + * It raises "want", the next picture is copied and "done" is set to the same number.
++ * There are two places for pictures, one after the other in the file: one for tests, one for watching.
++ * The copying is done by a thread, so nobody waits for it here.
 + *
 + */
 +
@@ -114,60 +118,115 @@ index 6a12c84e..9096c2d5 100644
 +	struct xrt_fov fovs[2];
 +};
 +#define SIM_PIXELS_OFFSET 4096
++#define SIM_READERS 2
++
++struct sim_slot
++{
++	struct sim_capture *map;
++	struct sim_capture view;
++	VkBuffer buffer;
++	VkDeviceMemory memory;
++	VkFence fence;
++	VkCommandBuffer cmd;
++	void *pixels;
++	bool busy;
++};
 +
 +struct sim_capture sim_view; // see comp_renderer.c
  
  
  /*
-@@ -41,6 +69,12 @@ struct debug_image_target
+@@ -41,6 +86,12 @@ struct debug_image_target
  	//! Compositor frame pacing helper.
  	struct u_pacing_compositor *upc;
  
-+	struct sim_capture *sim;
-+	size_t sim_size;
-+	VkBuffer sim_buffer;
-+	VkDeviceMemory sim_memory;
++	struct sim_slot sim[SIM_READERS];
++	size_t sim_pixels;
++	sem_t sim_work;
++	bool sim_ready;
 +	struct vk_cmd_pool sim_pool;
 +
  	// So we know we can free Vulkan resources safely.
  	bool has_init_vulkan;
  };
-@@ -198,6 +232,84 @@ target_acquire(struct comp_target *ct, uint32_t *out_index)
+@@ -198,6 +249,128 @@ target_acquire(struct comp_target *ct, uint32_t *out_index)
  	return VK_SUCCESS;
  }
  
++static void *
++sim_capture_thread(void *ptr)
++{
++	struct debug_image_target *dit = ptr;
++	struct vk_bundle *vk = &dit->base.c->base.vk;
++	while (true) {
++		sem_wait(&dit->sim_work);
++		for (int i = 0; i < SIM_READERS; i++) {
++			struct sim_slot *slot = &dit->sim[i];
++			if (!__atomic_load_n(&slot->busy, __ATOMIC_ACQUIRE)) {
++				continue;
++			}
++			if (vk->vkWaitForFences(vk->device, 1, &slot->fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS) {
++				memcpy((uint8_t *)slot->map + SIM_PIXELS_OFFSET, slot->pixels, dit->sim_pixels);
++				memcpy(slot->map->poses, slot->view.poses, sizeof(slot->view.poses));
++				memcpy(slot->map->fovs, slot->view.fovs, sizeof(slot->view.fovs));
++				slot->map->time_ns = slot->view.time_ns;
++				__atomic_store_n(&slot->map->done, slot->view.want, __ATOMIC_RELEASE);
++			}
++			vk->vkResetFences(vk->device, 1, &slot->fence);
++			vk_cmd_pool_lock(&dit->sim_pool);
++			vk->vkFreeCommandBuffers(vk->device, dit->sim_pool.pool, 1, &slot->cmd);
++			vk_cmd_pool_unlock(&dit->sim_pool);
++			__atomic_store_n(&slot->busy, false, __ATOMIC_RELEASE);
++		}
++	}
++	return NULL;
++}
++
 +static void
 +sim_capture_setup(struct debug_image_target *dit)
 +{
-+	struct vk_bundle *vk = &dit->base.c->base.vk;
 +	const char *path = getenv("SIM_CAPTURE");
-+	if (path == NULL || dit->sim != NULL) {
++	if (path == NULL || dit->sim_ready) {
 +		return;
 +	}
++	struct vk_bundle *vk = &dit->base.c->base.vk;
 +	size_t pixels = (size_t)dit->base.width * dit->base.height * 4;
-+	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-+	if (fd < 0 || ftruncate(fd, SIM_PIXELS_OFFSET + pixels) != 0) {
++	size_t size = SIM_PIXELS_OFFSET + pixels;
++	dit->sim_pixels = pixels;
++	int fd = open(path, O_RDWR | O_CREAT, 0600);
++	if (fd < 0 || ftruncate(fd, size * SIM_READERS) != 0) {
 +		U_LOG_E("Can't open %s", path);
 +		return;
 +	}
-+	void *ptr = mmap(NULL, SIM_PIXELS_OFFSET + pixels, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	uint8_t *ptr = mmap(NULL, size * SIM_READERS, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 +	close(fd);
 +	if (ptr == MAP_FAILED) {
 +		return;
 +	}
 +	VkMemoryPropertyFlags props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
 +	                              VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-+	if (!vk_buffer_init(vk, pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, &dit->sim_buffer, &dit->sim_memory) ||
-+	    vk_cmd_pool_init(vk, &dit->sim_pool, 0) != VK_SUCCESS) {
-+		U_LOG_E("Can't create the capture buffer");
-+		munmap(ptr, SIM_PIXELS_OFFSET + pixels);
++	VkFenceCreateInfo fence_info = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
++	bool ok = vk_cmd_pool_init(vk, &dit->sim_pool, 0) == VK_SUCCESS;
++	for (int i = 0; ok && i < SIM_READERS; i++) {
++		struct sim_slot *slot = &dit->sim[i];
++		slot->map = (struct sim_capture *)(ptr + i * size);
++		ok = vk_buffer_init(vk, pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, &slot->buffer, &slot->memory) &&
++		     vk->vkMapMemory(vk->device, slot->memory, 0, pixels, 0, &slot->pixels) == VK_SUCCESS &&
++		     vk->vkCreateFence(vk->device, &fence_info, NULL, &slot->fence) == VK_SUCCESS;
++	}
++	pthread_t thread;
++	sem_init(&dit->sim_work, 0, 0);
++	if (!ok || pthread_create(&thread, NULL, sim_capture_thread, dit) != 0) {
++		U_LOG_E("Can't set up the capture");
 +		return;
 +	}
-+	dit->sim = ptr;
-+	dit->sim_size = SIM_PIXELS_OFFSET + pixels;
-+	dit->sim->width = dit->base.width;
-+	dit->sim->height = dit->base.height;
-+	__atomic_store_n(&dit->sim->magic, 0x314d4953, __ATOMIC_RELEASE);
++	pthread_detach(thread);
++	dit->sim_ready = true;
++	for (int i = 0; i < SIM_READERS; i++) {
++		dit->sim[i].map->width = dit->base.width;
++		dit->sim[i].map->height = dit->base.height;
++		__atomic_store_n(&dit->sim[i].map->magic, 0x314d4953, __ATOMIC_RELEASE);
++	}
 +}
 +
 +static void
@@ -175,49 +234,51 @@ index 6a12c84e..9096c2d5 100644
 +{
 +	struct vk_bundle *vk = &dit->base.c->base.vk;
 +	sim_capture_setup(dit);
-+	if (dit->sim == NULL) {
-+		return;
-+	}
-+	uint32_t want = __atomic_load_n(&dit->sim->want, __ATOMIC_ACQUIRE);
-+	if (want == dit->sim->done) {
-+		return;
-+	}
++	for (int i = 0; dit->sim_ready && i < SIM_READERS; i++) {
++		struct sim_slot *slot = &dit->sim[i];
++		uint32_t want = __atomic_load_n(&slot->map->want, __ATOMIC_ACQUIRE);
++		if (__atomic_load_n(&slot->busy, __ATOMIC_ACQUIRE) || want == slot->map->done) {
++			continue;
++		}
++		slot->view = sim_view;
++		slot->view.want = want;
++		slot->view.time_ns = time_ns;
 +
-+	VkImage image = dit->images[index].handle;
-+	VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-+	VkCommandBuffer cmd;
-+	vk_cmd_pool_lock(&dit->sim_pool);
-+	VkResult ret = vk_cmd_pool_create_and_begin_cmd_buffer_locked(vk, &dit->sim_pool, 0, &cmd);
-+	if (ret == VK_SUCCESS) {
-+		vk_cmd_image_barrier_gpu_locked(vk, cmd, image, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-+		                                dit->base.final_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, range);
-+		VkBufferImageCopy copy = {
-+		    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-+		    .imageExtent = {dit->base.width, dit->base.height, 1},
++		VkImage image = dit->images[index].handle;
++		VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++		vk_cmd_pool_lock(&dit->sim_pool);
++		VkResult ret = vk_cmd_pool_create_and_begin_cmd_buffer_locked(vk, &dit->sim_pool, 0, &slot->cmd);
++		if (ret == VK_SUCCESS) {
++			vk_cmd_image_barrier_gpu_locked(vk, slot->cmd, image, VK_ACCESS_MEMORY_WRITE_BIT,
++			                                VK_ACCESS_TRANSFER_READ_BIT, dit->base.final_layout,
++			                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, range);
++			VkBufferImageCopy copy = {
++			    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++			    .imageExtent = {dit->base.width, dit->base.height, 1},
++			};
++			vk->vkCmdCopyImageToBuffer(slot->cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot->buffer,
++			                           1, &copy);
++			ret = vk->vkEndCommandBuffer(slot->cmd);
++		}
++		vk_cmd_pool_unlock(&dit->sim_pool);
++		VkSubmitInfo submit = {
++		    .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++		    .commandBufferCount = 1,
++		    .pCommandBuffers = &slot->cmd,
 +		};
-+		vk->vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dit->sim_buffer, 1, &copy);
-+		ret = vk_cmd_pool_end_submit_wait_and_free_cmd_buffer_locked(vk, &dit->sim_pool, cmd);
++		if (ret != VK_SUCCESS || vk_cmd_submit_locked(vk, vk->main_queue, 1, &submit, slot->fence) != VK_SUCCESS) {
++			U_LOG_E("Capture failed");
++			return;
++		}
++		__atomic_store_n(&slot->busy, true, __ATOMIC_RELEASE);
++		sem_post(&dit->sim_work);
 +	}
-+	vk_cmd_pool_unlock(&dit->sim_pool);
-+
-+	size_t pixels = dit->sim_size - SIM_PIXELS_OFFSET;
-+	void *ptr = NULL;
-+	if (ret != VK_SUCCESS || vk->vkMapMemory(vk->device, dit->sim_memory, 0, pixels, 0, &ptr) != VK_SUCCESS) {
-+		U_LOG_E("Capture failed");
-+		return;
-+	}
-+	memcpy((uint8_t *)dit->sim + SIM_PIXELS_OFFSET, ptr, pixels);
-+	vk->vkUnmapMemory(vk->device, dit->sim_memory);
-+	memcpy(dit->sim->poses, sim_view.poses, sizeof(sim_view.poses));
-+	memcpy(dit->sim->fovs, sim_view.fovs, sizeof(sim_view.fovs));
-+	dit->sim->time_ns = time_ns;
-+	__atomic_store_n(&dit->sim->done, want, __ATOMIC_RELEASE);
 +}
 +
  static VkResult
  target_present(struct comp_target *ct,
                 struct vk_bundle_queue *present_queue,
-@@ -214,6 +326,8 @@ target_present(struct comp_target *ct,
+@@ -214,6 +387,8 @@ target_present(struct comp_target *ct,
  
  	assert(index == dit->index);
  

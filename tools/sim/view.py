@@ -1,19 +1,19 @@
+#!/usr/bin/env python3
 """Pictures of a run for people: what the headset shows, on top of the made-up room, and the room from a corner with the headset in it.
-Watching only takes extra pictures of the headset; it never touches the head, the buttons or the app."""
-import fcntl, os, pathlib, threading, time
+Started by headset.py: view.py <folder of the run> <folder for live pictures, or -> <folder for videos, or ->
+Live: keeps first-person.jpg and external.jpg up to date, as many a second as the file `rate` next to that folder says (1 to 30).
+It is a program of its own, with its own place in the shared file with pictures, and skips pictures when it can't keep up."""
+import fcntl, json, os, pathlib, subprocess as sp, sys, threading, time
 import cv2, numpy as np
-from headset import rotate
+from headset import Capture, rotate
 
 
-def corner(room, h, paint=(), size=(640, 360)):
-    """the room from a high corner: headset, what it looks at, controllers, and the squares painted so far"""
+def corner(room, moves, size=(640, 360)):
+    """the room from a high corner: headset, what it looks at, controllers"""
     cp = room.cp; w, t = size; eye = np.array([2.05, 2.4, 1.85]); f = np.array([-.35, .75, -1.0])-eye; f /= np.linalg.norm(f); r = np.cross(f, [0, 1, 0]); r /= np.linalg.norm(r); u = np.cross(r, f); k = t/2/np.tan(.62)
     y, x = np.mgrid[:t, :w]; d = f+((x-w/2+.5)/k)[..., None]*r+((t/2-y-.5)/k)[..., None]*u; im = (room.draw(room.to_headset(eye), cp.asarray(room.to_headset(d)-room.shift, 'f4'))[0].get()*255).astype('u1')[..., ::-1].copy()
     def at(p): q = room.to_room(p)-eye; z = np.maximum(q@f, .05); return np.stack([q@r/z*k+w/2, t/2-q@u/z*k], -1)
-    if len(paint):
-        a = np.asarray(paint, float); q = at(a[:, :3]/100); ok = (room.to_room(a[:, :3]/100)-eye)@f > .1
-        for (px, py), kind in zip(q[ok].astype(int), a[ok, 3].astype(int)): cv2.circle(im, (int(px), int(py)), 1, [(150, 70, 0), (200, 90, 0), (230, 110, 0), (255, 140, 0), (230, 230, 0), (0, 130, 210)][min(kind, 5)], -1)
-    with h.lock: head, look, hands = h.head.copy(), h.look.copy(), [(x.pos.copy(), x.rot.copy()) for x in (h.left, h.right)]
+    head, look, hands = moves[:3], moves[3:7], [(moves[7:10], moves[10:14]), (moves[14:17], moves[17:21])]
     def line(a, b, c, n=1): (ax, ay), (bx, by) = at(np.array([a, b])).round().astype(int).tolist(); cv2.line(im, (ax, ay), (bx, by), c, n, cv2.LINE_AA)
     end = [head+rotate(look, v) for v in ((-.8, .7, -.9), (.8, .7, -.9), (.8, -.9, -.9), (-.8, -.9, -.9))]; q = at(np.array([head, *end])).round().astype(int); shade = im.copy()
     for i in range(4): cv2.fillConvexPoly(shade, q[[0, 1+i, 1+(i+1) % 4]], (90, 220, 255), cv2.LINE_AA)
@@ -24,23 +24,41 @@ def corner(room, h, paint=(), size=(640, 360)):
     return im
 
 
-class Live:
-    """Keeps first-person.jpg and external.jpg in a folder up to date. When several tests run, one at a time writes"""
-    def __init__(s, h, folder, room=None, every=.3): s.h, s.folder, s.room, s.every = h, pathlib.Path(folder), room, every; s.folder.mkdir(parents=True, exist_ok=True); threading.Thread(target=s.run, daemon=True).start()
-    def put(s, name, im): t = s.folder/f'.{name}.{os.getpid()}'; t.write_bytes(cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes()); t.replace(s.folder/name)
-    def run(s):
-        lock = open(s.folder/'.writer', 'w')
-        while not s.h.closed:
-            try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); break
-            except OSError: time.sleep(.5)
-        k = 0
-        while not s.h.closed:
-            try:
-                if s.room is None: s.room = made_up()
-                from room import see
-                s.put('first-person.jpg', cv2.resize((see(s.room, s.h.picture(), 0).get()[..., ::-1]*255).astype('u1'), (640, 720), interpolation=cv2.INTER_AREA))
-                if k % 2 == 0: s.put('external.jpg', corner(s.room, s.h, s.h.__dict__.get('painted', ())))
-            except AssertionError: pass                                            # no picture yet, or the app has stopped
-            k += 1; time.sleep(s.every)
-def made_up():
-    from room import Room; from test import BOX; return Room({k[4:]: v for k, v in BOX.items() if k != "box_enabled"})
+def put(folder, name, im): t = folder/f'.{name}.{os.getpid()}'; t.write_bytes(cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes()); t.replace(folder/name)
+def rate(folder):
+    try: n = int((folder.parent/'rate').read_text())
+    except (OSError, ValueError): return 1
+    return n if 1 <= n <= 30 else 1
+class Video:
+    """30 pictures a second, on the graphics card. The last picture is repeated when one is late, so the video keeps the right speed"""
+    def __init__(s, path, size): w, h = size; s.n = 0; s.start = time.time(); s.p = sp.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{w}x{h}', '-r', '30', '-i', '-', '-vf', 'format=yuv420p', '-c:v', 'h264_nvenc', '-preset', 'p5', '-cq', '21', '-movflags', '+frag_keyframe+empty_moov', path], stdin=sp.PIPE)
+    def add(s, im):
+        while s.n < (time.time()-s.start)*30: s.p.stdin.write(im.tobytes()); s.n += 1
+    def close(s): s.p.stdin.close(); s.p.wait()
+
+
+def main(run, live, record):
+    import signal; from room import Room, see; from test import BOX; run = pathlib.Path(run); real = (run/'real').exists(); live = None if live == '-' else pathlib.Path(live); record = None if record == '-' else pathlib.Path(record)
+    room = Room({k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}); note = run/'room.json'; placed = None; capture = Capture(run/'capture', 1); moves = np.memmap(run/'moves', float, 'r', shape=21); stop = []; signal.signal(signal.SIGTERM, lambda *_: stop.append(1)); video = {}
+    if live: live.mkdir(parents=True, exist_ok=True); lock = open(live/'.writer', 'w')
+    mine = False; k = 0; asked = 0; hz = 1; cost = 0; begun = time.time(); name = run.name+('-REAL-SCAN' if real else '-made-up-room')
+    while not stop:
+        t = time.time()
+        if live and not mine:                                      # several tests can run: one at a time shows its pictures
+            try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); mine = True
+            except OSError: pass
+        if not mine and not record: time.sleep(.3); continue
+        if t-asked > 1: asked = t; hz = 30 if record else rate(live)
+        if note.exists() and note.stat().st_mtime_ns != placed: placed = note.stat().st_mtime_ns; yaw, *shift = json.loads(note.read_text()); room.place(yaw, shift)
+        try: p = capture.picture(2, ahead=True)
+        except AssertionError: continue
+        now = moves.copy(); a = p.eye(0); a = a[..., :3]+(255-a[..., 3:])*np.array([.33, .36, .34]) if real else None; first = (a if real else see(room, p, 0).get()*255).clip(0, 255).astype('u1')[..., ::-1]
+        if mine and (not record or k % 2 == 0): put(live, 'first-person.jpg', cv2.resize(first, (640, 720), interpolation=cv2.INTER_AREA))
+        if record: (video.get(1) or video.setdefault(1, Video(record/f'{name}-first-person.mp4', (960, 1080)))).add(np.ascontiguousarray(first))
+        if not real and (k % 2 == 0 or cost < .8/hz):              # the view from outside comes second: half as often when time is short
+            if record: im = corner(room, now, (1280, 720)); (video.get(2) or video.setdefault(2, Video(record/f'{name}-external.mp4', (1280, 720)))).add(im)
+            if mine and (not record or k % 2 == 0): put(live, 'external.jpg', cv2.resize(im, (640, 360), interpolation=cv2.INTER_AREA) if record else corner(room, now))
+        k += 1; cost = .9*cost+.1*(time.time()-t); time.sleep(max(0, t+1/hz-time.time()))
+    for v in video.values(): v.close()
+    (run/'view.json').write_text(json.dumps(dict(pictures=k, per_second=round(k/(time.time()-begun), 1), seconds_each=round(cost, 4))))
+if __name__ == '__main__': main(*sys.argv[1:])

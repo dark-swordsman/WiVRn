@@ -41,6 +41,28 @@ class Picture:
         x, y = (v[0]/-v[2]-l)/(r-l)*w, (v[1]/-v[2]-u)/(d-u)*h; return (x, y) if 0 <= x < w and 0 <= y < h else None
 
 
+class Capture:
+    """Asks Monado for pictures through a shared file, see tools/sim/monado.patch. place: 0 for tests, 1 for watching"""
+    def __init__(s, path, place=0): s.path, s.place, s.map, s.asked = path, place, None, False
+    def ask(s): s.want += 1; struct.pack_into('<I', s.map, 12, s.want); s.asked = True
+    def picture(s, timeout=5., ahead=False):
+        """ahead: ask for the next one right away, so it is there sooner"""
+        end = time.time()+timeout
+        while s.map is None:
+            size = 4096+EYE[0]*EYE[1]*8
+            if os.path.exists(s.path) and os.path.getsize(s.path) >= size*(s.place+1):
+                with open(s.path, 'r+b') as f: m = mmap.mmap(f.fileno(), size, offset=size*s.place)
+                if struct.unpack_from('<I', m, 0)[0] == 0x314d4953: s.map = m; s.want = struct.unpack_from('<I', m, 16)[0]
+            if s.map is None:
+                if time.time() > end: raise AssertionError('no picture from the headset')
+                time.sleep(.02)
+        w, h = struct.unpack_from('<2I', s.map, 4); s.asked or s.ask()
+        while struct.unpack_from('<I', s.map, 16)[0] != s.want:
+            if time.time() > end: raise AssertionError('no picture from the headset')
+            time.sleep(.001)
+        v = struct.unpack_from('<q14f8f', s.map, 24); p = Picture(np.frombuffer(s.map, 'u1', w*h*4, 4096).reshape(h, w, 4).copy(), np.array(v[1:15]).reshape(2, 7), np.array(v[15:23]).reshape(2, 4), v[0]); s.asked = False; ahead and s.ask(); return p
+
+
 class Headset:
     def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False):
         s.dir = OUT/'run'/name; s.props = s.dir/'properties'
@@ -54,12 +76,12 @@ class Headset:
             XR_RUNTIME_JSON=str(OUT/'monado-build/openxr_monado-dev.json'), SIM_CAPTURE=str(s.dir/'capture'), SIM_FOV=' '.join(map(str, FOV)), XRT_COMPOSITOR_COMPUTE='0', XRT_COMPOSITOR_SCALE_PERCENTAGE='100', XRT_COMPOSITOR_DEFAULT_FRAMERATE='60',
             WIVRN_SIM_PROPERTIES=str(s.props), __GL_SHADER_DISK_CACHE_PATH=str(OUT/'run'))
         s.head = np.array([0, 1.6, 0.]); s.look = quat(); s.left, s.right = Hand(-.2), Hand(.2); s.lock = threading.RLock(); s.lines = []; s.news = threading.Condition(); s.procs = []; s.closed = False; s.on_line = []
-        s.capture_lock = threading.Lock(); s.map = None
+        s.capture_lock = threading.Lock(); s.capture = Capture(s.dir/'capture'); (s.dir/'moves').write_bytes(bytes(168)); s.moves = np.memmap(s.dir/'moves', float, 'r+', shape=21)
         s.monado = s._start('monado', [OUT/'monado-build/src/xrt/targets/service/monado-service'], stdin=sp.PIPE); s._connect()
         s.server = s._start('server', [OUT/'client/tools/fake_server', str(port), str(size), str(fps)]); time.sleep(.2)
         s.app = s._start('app', [OUT/'client/bin/wivrn', *([f'wivrn+tcp://127.0.0.1:{port}'] if connect else [])], stdout=sp.PIPE); threading.Thread(target=s._read, daemon=True).start()
     def _start(s, name, args, **k):
-        k.setdefault('stdout', open(s.dir/f'{name}.log', 'w')); k.setdefault('stdin', sp.DEVNULL); p = sp.Popen([str(a) for a in args], env=s.env, stderr=sp.STDOUT, cwd=s.dir, **k); s.procs.append(p); return p
+        k.setdefault('stdout', open(s.dir/f'{name}.log', 'w')); k.setdefault('stdin', sp.DEVNULL); k.setdefault('env', s.env); p = sp.Popen([str(a) for a in args], stderr=sp.STDOUT, cwd=s.dir, **k); s.procs.append(p); return p
     def _connect(s):
         for _ in range(100):
             if s.monado.poll() is not None: raise RuntimeError(f'Monado stopped, see {s.dir}/monado.log')
@@ -70,7 +92,7 @@ class Headset:
     def _send(s):
         l, r, u, d = FOV; eye = lambda f, x: struct.pack('<11fI', *f, 0, 0, 0, 1, x, 0, 0, 0); views = eye((l, r, u, d), -IPD/2)+eye((-r, -l, u, d), IPD/2)
         while not s.closed:
-            with s.lock: b = b'mndrmt3\0'+views+struct.pack('<7f4?', *s.look, *s.head, True, False, False, False)+s.left.pack()+s.right.pack()
+            with s.lock: b = b'mndrmt3\0'+views+struct.pack('<7f4?', *s.look, *s.head, True, False, False, False)+s.left.pack()+s.right.pack(); s.moves[:] = np.r_[s.head, s.look, s.left.pos, s.left.rot, s.right.pos, s.right.rot]
             try: s.sock.sendall(b)
             except OSError: return
             time.sleep(1/120)
@@ -180,17 +202,13 @@ class Headset:
 
     # pictures
     def picture(s, timeout=5.):
-        with s.capture_lock:
-            if s.map is None:
-                f = open(s.dir/'capture', 'r+b'); s.map = mmap.mmap(f.fileno(), 0); s.want = 0
-            magic, w, h = struct.unpack_from('<3I', s.map, 0); assert magic == 0x314d4953; s.want += 1; struct.pack_into('<I', s.map, 12, s.want); end = time.time()+timeout
-            while struct.unpack_from('<I', s.map, 16)[0] != s.want:
-                if time.time() > end: raise AssertionError('no picture from the headset')
-                time.sleep(.001)
-            v = struct.unpack_from('<q14f8f', s.map, 24); return Picture(np.frombuffer(s.map, 'u1', w*h*4, 4096).reshape(h, w, 4).copy(), np.array(v[1:15]).reshape(2, 7), np.array(v[15:23]).reshape(2, 4), v[0])
+        with s.capture_lock: return s.capture.picture(timeout)
     def tell(s, name, text): p = s.props/(name+'.new'); p.write_text(text+'\n'); p.rename(s.props/name)
     def status(s, text='ready'): s.tell('debug.roomscan', f'{int(time.time())} {text}')
     def config(s): return json.loads((s.dir/'config/wivrn/client.json').read_text())
+    def watch(s, live=None, record=None):
+        """pictures for people, made by a program of its own so that nothing here waits for them. See view.py"""
+        s._start('view', ['nice', '-n', '10', sys.executable, pathlib.Path(__file__).with_name('view.py'), s.dir, live or '-', record or '-'], env=dict(os.environ))
     def close(s):
         s.closed = True
         for p in reversed(s.procs):

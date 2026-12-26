@@ -31,14 +31,17 @@ class Pc:
     def paint(s, points, kind): s.cells += [(*(round(float(x)*100) for x in p), kind) for p in points]
 
 
-def ready(config=None, room=None, **k):
-    h = Headset(sys.argv[-1], config, **k); h.wait('Stream scene ready', timeout=40); h.status(); time.sleep(.5); HEADSETS.append(h); room is None and watch(h); return h
-def watch(h, room=None):
-    """pictures for people, if WIVRN_SIM_LIVE names a folder"""
-    f = os.environ.get('WIVRN_SIM_LIVE')
-    if f: from view import Live; Live(h, f, room)
+def ready(config=None, real=False, **k):
+    """real: a scan of a real home will be shown"""
+    h = Headset(sys.argv[-1], config, **k); real and (h.dir/'real').touch(); h.wait('Stream scene ready', timeout=40); h.status(); time.sleep(.5); HEADSETS.append(h); watch(h); return h
+def watch(h):
+    """pictures for people: WIVRN_SIM_LIVE names a folder for live pictures, WIVRN_SIM_RECORD one for videos"""
+    l, r = (os.environ.get(k) for k in ('WIVRN_SIM_LIVE', 'WIVRN_SIM_RECORD')); (l or r) and h.watch(l, r)
 HEADSETS = []
-def page(h, name): h.menu(); h.wait('Switch tab from hidden'); time.sleep(.3); h.show(name, (200, 400)); h.click(name); time.sleep(.3)
+def page(h, name):
+    m = h.mark(); h.menu(); q = h.wait(r'Switch tab from hidden to (\w+)', m)
+    if q[1] == 'foveation_settings': print('  note: the menu opened on the foveation screen, a known mistake of the app after Find my room'); h.press('right', 'b'); h.wait('to settings', m)
+    time.sleep(.3); h.show(name, (200, 400)); h.click(name); time.sleep(.3)
 def save(h, name, p=None): import cv2; p = p or h.picture(); a = p.rgba.astype(float); cv2.imwrite(str(h.dir/f'{name}.png'), (a[..., [2, 1, 0]]+(255-a[..., 3:])*[.35, .45, .4]).clip(0, 255).astype('u1')); return p
 def rays(p, e, n=8):
     """eye position and the direction of every nth pixel"""
@@ -189,7 +192,7 @@ def look_around(h, seconds, middle=(0, 1.5, .3), yaw=(-60, 60)):
     n = max(2, round(seconds)); r = np.random.default_rng(3)
     for k in range(n): x = k/(n-1); a = 2*math.pi*x; h.move(1, head=np.array(middle)+[.45*math.sin(a), .12*math.sin(2*a), .3*math.cos(a)-.3], look=(yaw[0]+(yaw[1]-yaw[0])*(.5-.5*math.cos(a)), -18+12*math.sin(2*a+.5)))
 def room_test(config=BOX):
-    import room as R; b = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(config, room=b); r = R.Room(b); s = R.Screen(h, r); watch(h, r); return h, r, s, R
+    import room as R; b = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(config); r = R.Room(b, note=h.dir/'room.json'); s = R.Screen(h, r); return h, r, s, R
 
 @test
 def scanner():
@@ -201,6 +204,19 @@ def scanner():
     for yaw, x in ((55, .2), (15, -.2), (35, .1)): h.move(1.2, head=at((x, 1.45, .2)), look=(yaw, -18))
     v = pc.wait('room found', k, 40); h.wait('Room found', m); b = saved_box(h); print('  the recorder says:', v[1]); off = np.linalg.norm([b[k]-truth[k] for k in 'xyz'])*1000; check(off < 15, f'the box is {off:.1f} mm from the real piano'); check(abs(math.degrees(b['yaw']-truth['yaw'])) < .5, f'turned {math.degrees(b["yaw"]-truth["yaw"]):.2f} degrees wrong')
     pc.p.terminate()
+
+@test
+def replay():
+    """recordings of the real headset, played to the real scanner again: it finds the saved room and paints (needs room-scan with scans; only reads them)"""
+    import json, room as R; stored = sorted((R.SCANNER/'scans').glob('*/video.h264')); home = R.SCANNER/'room'
+    if not stored or not (home/'things.json').exists(): return print('  skipped: no stored recordings')
+    saved = json.loads((home/'things.json').read_text())['scan']; done = [(f.parent, json.loads(f.read_text().strip().splitlines()[-1])) for f in (v.with_name('result.log') for v in stored) if f.exists() and f.read_text().strip()]; finds = [x for x in done if x[1].get('found') and x[0].name > saved]
+    if not finds: return print('  skipped: no recording of Find my room since the room was saved')
+    folder, before = finds[-1]; h = ready(BOX, real=True); pc = R.Pc(h, home); m, q = start_scan(h, 'Find'); q = int(q[2])//1000000; time.sleep(3); v = pc.replay('find', folder, q); check(v['found'], f'found the room again, after {v["looked_s"]:.1f} s of looking'); h.wait('Room found', m); b = saved_box(h); near([b[k] for k in ('x', 'y', 'z', 'yaw')], v['box'], .001, 'the app took over the answer')
+    d = np.linalg.norm(np.subtract(v['box'][:3], before['box'][:3]))*1000; check(d < 40, f'{d:.1f} mm from the answer it gave on the day'); h.wait('to hidden', m); page(h, 'Debug'); m = h.mark(); h.status(); time.sleep(.5); h.click('Record'); h.wait('scanrec start', m); time.sleep(3.5)
+    def follow(v):
+        with h.lock: l, r = np.array(v[3:6]), np.array(v[10:13]); h.head = (l+r)/2; h.look = np.array(v[6:10])
+    v = pc.replay('scan', R.SCANNER/'scans'/saved, 10, 8, seconds=12, follow=follow); check(v['ok'] and v['painted_m2'] > 5, f'{v["painted_m2"]:.0f} square metres painted from {v["frames"]} pictures'); time.sleep(.5); p = h.picture(); blue = (p.rgba[..., 2] > 60).mean(); check(blue > .1, f'the app shows the paint, on {blue*100:.0f} % of the picture'); h.press('right', 'b'); h.wait('scanrec cancel', m)
 
 def run(name, record):
     """one test, in this process"""
