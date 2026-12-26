@@ -17,6 +17,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
 | `client/utils/pc_property.h` | Reads the short messages from the PC |
 | `build-piano.sh`, `install-piano.sh` | Build and install the app |
+| `tools/sim/` | Runs the app on a PC with a simulated headset, and its tests: [docs/simulated-headset.md](docs/simulated-headset.md) |
+| `client/utils/pc_property.h` | Reads a message from the PC: a system property on the Quest, a file for the simulated headset |
 
 ## Changes in WiVRn's files
 
@@ -31,6 +33,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/application.cpp` | One line in `poll_events()`: a changed stage space is logged, also in the lobby | |
 | `client/scenes/stream_tracking.cpp` | One line: logs the height setting | |
 | `client/xr/session.*` | `partial_passthrough`: keeps the headset's boundary visible when only the box shows the room | `update_boundary_visibility()` |
+| `client/decoder/raw_decoder.cpp`, `client/render/imgui_impl.cpp` | Only with `WIVRN_SIM`, which the Quest build never sets: RGBA video, and menu labels for the test script | Nothing for the Quest |
+| `CMakeLists.txt`, `tools/CMakeLists.txt` | Option `WIVRN_BUILD_SIM`, off by default | |
 
 ## Link with the PC (room scans)
 
@@ -66,6 +70,10 @@ Settings file (`client.json`): `box_enabled` (all boxes on or off), `box_layout`
 3. After a first build, test our logic: `./tools/test-boxes.sh`.
 4. Raise `PIANO_REV` and set the version in `build-piano.sh` (`wivrn_version`), build, close VR, run `./install-piano.sh`.
 5. On the headset: the box shows the piano and stays still, marking works, Debug > Record gives a scan.
+3. Test the geometry: `g++ -O2 -std=c++20 -Iclient tools/passthrough_box_test.cpp -o /tmp/box-test && /tmp/box-test`.
+4. Run the tests in the simulated headset: `tools/sim/build.sh`, then `tools/sim/test.py`.
+5. Raise `PIANO_REV` and set the version in `build-piano.sh` (`wivrn_version`), build, close VR, run `./install-piano.sh`.
+6. On the headset: the box shows the piano and stays still, marking works, Debug > Record gives a scan.
 
 The server on the PC should be the same WiVRn version as the app. Keep `ks.keystore` and `gradle.properties` (the signing key) private and backed up: without them an update can't replace the installed app. `upstream` is the official WiVRn; pushing to it is switched off on purpose. `origin` is our own fork.
 
