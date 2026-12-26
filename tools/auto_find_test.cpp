@@ -125,6 +125,15 @@ int main()
 		w.in.head->z += 2;
 		CHECK(w.run(20).suggestions == 1);
 	}
+	for (const double pause: {0.05, 0.2, 0.5})
+		for (const bool jumped: {false, true})
+		{ // skipped frames: walking on is fine, a jump is not
+			world w;
+			w.run(20);
+			w.t += pause;
+			w.in.head->x += 2.5 * pause + (jumped ? 0.8 : 0);
+			CHECK(w.run(20).suggestions == jumped);
+		}
 	{ // tracking lost shortly, then for long
 		world w;
 		w.run(20);

@@ -962,7 +962,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			}
 		}
 
-		stored_gui_status = gui_status;
+		// Marking, recording and the tools borrow foveation_settings: the menu must not open there next time
+		stored_gui_status = gui_status == stream_tab::foveation_settings ? stream_tab::settings : gui_status;
 		gui_status = new_status;
 
 		// The window was closed while marking the box: forget the new corners
@@ -1235,14 +1236,20 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			break;
 
 		case stream_tab::foveation_settings:
-			if (scan)
+			if (scan and scan->started)
+			{
+				ImGui::PushFont(nullptr, constants::gui::font_size_large);
+				ImGui::TextUnformatted("The recording ends by itself in one minute, and is kept");
+				ImGui::PopFont();
+			}
+			else if (scan)
 			{
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
 				ImGui::Text(scan->find ? "Finding your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
 					ImGui::TextUnformatted("Look around until the controllers buzz");
 				else
-					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better. Press A when the whole room is done");
+					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
 				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");
 				ImGui::PopFont();
 			}

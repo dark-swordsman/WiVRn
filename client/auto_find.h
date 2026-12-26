@@ -74,6 +74,7 @@ struct auto_find
 	static constexpr double lost_time = 3; // tracking lost for this long: the headset may put us somewhere else
 	static constexpr double pause = 60; // between two suggestions
 	static constexpr float jump = 0.3f; // metres between two frames, more than a head can move
+	static constexpr float speed = 3; // and metres per second, for when frames were skipped: a jump often comes with a pause
 
 	// Kept for as long as the app runs
 	bool tried = false;
@@ -151,7 +152,7 @@ private:
 		}
 		if (in.head)
 		{
-			if (last and in.now - last->first < 0.1 and glm::length(*in.head - last->second) > jump)
+			if (last and in.now - last->first < 1 and glm::length(*in.head - last->second) > jump + speed * (in.now - last->first))
 				note();
 			if (lost_since and in.now - *lost_since > lost_time)
 				note();
