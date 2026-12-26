@@ -92,7 +92,7 @@ This can't tell you anything about comfort, speed or heat on the Quest, its grap
 | `blur`, `motion` | unsharp lens and exposure time; the head turns faster |
 | `noise`, `compression` | grain, new for each picture; the encoder settings of the real recorder |
 | `repeats` | camera at 30 a second in a video at 45: every third picture is an old one, turned to the new head position |
-| `jitter`, `warp` | picture up to a few milliseconds early or late; directions off by up to 0.15 degrees, slowly changing |
+| `jitter`, `warp` | picture early or late, typically by 2.4 ms; directions off, typically by 0.15 degrees, slowly changing |
 | `dim`, `fast` | only in `bad`: dark room, and turns twice as fast |
 
 `feed.py <scan folder>` measures a feed. `real` was set so that this gives about the same as six recordings of a Quest 2:
