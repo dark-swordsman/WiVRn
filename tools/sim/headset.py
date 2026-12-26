@@ -81,7 +81,7 @@ class Headset:
         s.server = s._start('server', [OUT/'client/tools/fake_server', str(port), str(size), str(fps)]); time.sleep(.2)
         s.app = s._start('app', [app or OUT/'client/bin/wivrn', *([f'wivrn+tcp://127.0.0.1:{port}'] if connect else [])], stdout=sp.PIPE); (s.dir/'pid').write_text(str(s.app.pid)); threading.Thread(target=s._read, daemon=True).start()
     def _start(s, name, args, **k):
-        k.setdefault('stdout', open(s.dir/f'{name}.log', 'w')); k.setdefault('stdin', sp.DEVNULL); k.setdefault('env', s.env); p = sp.Popen([str(a) for a in args], stderr=sp.STDOUT, cwd=s.dir, **k); s.procs.append(p); return p
+        'stdout' in k or k.update(stdout=open(s.dir/f'{name}.log', 'w')); k.setdefault('stdin', sp.DEVNULL); k.setdefault('env', s.env); p = sp.Popen([str(a) for a in args], stderr=sp.STDOUT, cwd=s.dir, **k); s.procs.append(p); return p
     def _connect(s):
         for _ in range(100):
             if s.monado.poll() is not None: raise RuntimeError(f'Monado stopped, see {s.dir}/monado.log')
