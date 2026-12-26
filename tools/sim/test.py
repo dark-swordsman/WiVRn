@@ -31,8 +31,12 @@ class Pc:
     def paint(s, points, kind): s.cells += [(*(round(float(x)*100) for x in p), kind) for p in points]
 
 
-def ready(config=None, **k):
-    h = Headset(sys.argv[-1], config, **k); h.wait('Stream scene ready', timeout=40); h.status(); time.sleep(.5); HEADSETS.append(h); return h
+def ready(config=None, room=None, **k):
+    h = Headset(sys.argv[-1], config, **k); h.wait('Stream scene ready', timeout=40); h.status(); time.sleep(.5); HEADSETS.append(h); room is None and watch(h); return h
+def watch(h, room=None):
+    """pictures for people, if WIVRN_SIM_LIVE names a folder"""
+    f = os.environ.get('WIVRN_SIM_LIVE')
+    if f: from view import Live; Live(h, f, room)
 HEADSETS = []
 def page(h, name): h.menu(); h.wait('Switch tab from hidden'); time.sleep(.3); h.show(name, (200, 400)); h.click(name); time.sleep(.3)
 def save(h, name, p=None): import cv2; p = p or h.picture(); a = p.rgba.astype(float); cv2.imwrite(str(h.dir/f'{name}.png'), (a[..., [2, 1, 0]]+(255-a[..., 3:])*[.35, .45, .4]).clip(0, 255).astype('u1')); return p
@@ -179,6 +183,24 @@ def fine_tune():
     with h.lock: h.right.a = False
     time.sleep(.3); h.press('right', 'b'); v = [float(x) for x in h.wait('scanadjust (.*)', m)[1].split()]; near(v[:4], [0, .75, -.8, .3], 1e-3, 'the old place'); near(v[4:], [-.05, .75, -.85, .3+math.radians(10)], .003, 'a quarter of the movement and of the turn'); time.sleep(.3); near([saved_box(h)[k] for k in ('x', 'y', 'z', 'yaw')], v[4:], 1e-3, 'saved')
 
+
+def look_around(h, seconds, middle=(0, 1.5, .3), yaw=(-60, 60)):
+    """walk and turn slowly, the way one records a room"""
+    n = max(2, round(seconds)); r = np.random.default_rng(3)
+    for k in range(n): x = k/(n-1); a = 2*math.pi*x; h.move(1, head=np.array(middle)+[.45*math.sin(a), .12*math.sin(2*a), .3*math.cos(a)-.3], look=(yaw[0]+(yaw[1]-yaw[0])*(.5-.5*math.cos(a)), -18+12*math.sin(2*a+.5)))
+def room_test(config=BOX):
+    import room as R; b = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(config, room=b); r = R.Room(b); s = R.Screen(h, r); watch(h, r); return h, r, s, R
+
+@test
+def scanner():
+    """the real scanner on the PC records a made-up room, saves it, and finds it again after the coordinates changed (needs room-scan)"""
+    h, room, screen, R = room_test(); pc = R.Pc(h); pc.start(); m, q = start_scan(h); pc.wait('recording until'); time.sleep(3.2); look_around(h, 24); save(h, 'painted'); k = pc.mark(); h.press('right', 'a'); v = pc.wait(r'recorded (\d+) s: (\d+) square metres painted, ([\d,]+) details', k, 90); print('  the recorder says:', v[1]); print(f'  {screen.frames} pictures sent; between the picture and its logged head position: {np.median(screen.off)*1000:.0f} mm')
+    d = pc.scans()[-1]; raw = (d/'room.ply').read_bytes(); pts = np.frombuffer(raw[raw.index(b'end_header')+11:], dtype=[('p', '<f4', 3), ('c', 'u1', 3)])['p'].astype(float); off = room.off(pts)*1000; check(len(pts) > 20000, f'{len(pts)} points'); check(np.median(off) < 8, f'half of the points are within {np.median(off):.1f} mm of a real surface'); check(np.percentile(off, 90) < 30, f'nine in ten within {np.percentile(off, 90):.0f} mm')
+    h.wait('to settings', m); h.move(1, head=(0, 1.6, 0), look=(0, 0)); k = pc.mark(); h.show('Save', (900, 600)); h.click('Save'); pc.wait('room saved', k, 90); check((pc.dir/'room/spots.npz').exists(), 'saved as my room')      # the menu opens where it was before
+    room.place(math.radians(35), (.6, .15, -.4)); truth = room.box(); at = lambda p: room.to_headset(p); m = h.mark(); k = pc.mark(); h.click('Find'); h.wait('scanrec start', m); h.move(1, head=at((0, 1.5, .3)), look=(35, -20)); time.sleep(2)
+    for yaw, x in ((55, .2), (15, -.2), (35, .1)): h.move(1.2, head=at((x, 1.45, .2)), look=(yaw, -18))
+    v = pc.wait('room found', k, 40); h.wait('Room found', m); b = saved_box(h); print('  the recorder says:', v[1]); off = np.linalg.norm([b[k]-truth[k] for k in 'xyz'])*1000; check(off < 15, f'the box is {off:.1f} mm from the real piano'); check(abs(math.degrees(b['yaw']-truth['yaw'])) < .5, f'turned {math.degrees(b["yaw"]-truth["yaw"]):.2f} degrees wrong')
+    pc.p.terminate()
 
 def run(name, record):
     """one test, in this process"""
