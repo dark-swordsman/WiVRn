@@ -258,7 +258,11 @@ class Headset:
         with s.capture_lock: return s.capture.picture(timeout)
     def tell(s, name, text): p = s.props/(name+'.new'); p.write_text(text+'\n'); p.rename(s.props/name)
     def status(s, text='ready'): s.tell('debug.roomscan', f'{int(time.time())} {text}')
-    def config(s): return json.loads((s.dir/'config/wivrn/client.json').read_text())
+    def config(s):
+        for _ in range(50):                                                 # the app may be writing it right now
+            try: return json.loads((s.dir/'config/wivrn/client.json').read_text())
+            except json.JSONDecodeError: time.sleep(.02)
+        return json.loads((s.dir/'config/wivrn/client.json').read_text())
     def watch(s, live=None, record=None):
         """pictures for people, made by a program of its own so that nothing here waits for them. See view.py"""
         s._start('view', ['nice', '-n', '10', sys.executable, pathlib.Path(__file__).with_name('view.py'), s.dir, live or '-', record or '-'], env=dict(os.environ))
