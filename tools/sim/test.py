@@ -40,7 +40,8 @@ def watch(h):
 HEADSETS = []
 def page(h, name):
     m = h.mark(); h.menu(); q = h.wait(r'Switch tab from hidden to (\w+)', m)
-    if q[1] == 'foveation_settings': print('  note: the menu opened on the foveation screen, a known mistake of the app after Find my room'); h.press('right', 'b'); h.wait('to settings', m)
+    if not h.old: check(q[1] != 'foveation_settings', 'the menu opens on its own page')
+    elif q[1] == 'foveation_settings': print('  note: the menu opened on the foveation screen, a known mistake of piano11'); h.press('right', 'b'); h.wait('to settings', m)
     h.show(name, (200, 400)); h.click(name); h.fresh()
 def until(ok, what, timeout=20.):
     """wait for something to happen"""
@@ -354,12 +355,20 @@ def run(name):
 
 if __name__ == '__main__':
     for k in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS'): os.environ.setdefault(k, '1')       # its helpers spin while they wait
+    running = {}
+    def tidy(name): c = OUT/'run'/name/'capture'; c.is_symlink() and pathlib.Path(os.readlink(c)).unlink(missing_ok=True)      # its pictures, in memory
+    def stopped(*_):
+        """stopped from outside: take the tests along, and leave nothing behind"""
+        for p in list(running): p.kill(); p.wait()
+        for n in list(running.values()): tidy(n)
+        print('stopped', flush=True); os._exit(1)
+    if '--one' not in sys.argv[1:2] and '--trial' not in sys.argv[1:2]: import signal; [signal.signal(k, stopped) for k in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)]
     def child(*args):
         """this program again, for one test. Returns what it wrote, how it ended, and what it cost"""
-        p = sp.Popen([sys.executable, __file__, *args], stdout=sp.PIPE, stderr=sp.STDOUT, text=True); w = cost.Watch(p.pid) if a.profile else None
+        p = sp.Popen([sys.executable, __file__, *args], stdout=sp.PIPE, stderr=sp.STDOUT, text=True); running[p] = args[-1]; w = cost.Watch(p.pid) if a.profile else None
         try: out, code = p.communicate(timeout=240)[0], p.returncode
         except sp.TimeoutExpired: p.kill(); out, code = p.communicate()[0]+'  FAILED: took longer than 4 minutes\n', 1
-        return out, code, '\n'+cost.table(w.done(OUT/'run'/args[-1]/'waits.json')) if w else ''
+        del running[p]; tidy(args[-1]); return out, code, '\n'+cost.table(w.done(OUT/'run'/args[-1]/'waits.json')) if w else ''
     import cost; note = cost.count(OUT/'run'/sys.argv[-1]/'waits.json') if os.environ.get('WIVRN_SIM_PROFILE') and os.environ.get('WIVRN_SIM_SANDBOX') else lambda: None
     if len(sys.argv) > 2 and sys.argv[1] == '--trial':            # test.py --trial <camera> <seed> <folder in build-sim/run>: one line of results
         sandbox(); import json; camera, seed = sys.argv[2], int(sys.argv[3])

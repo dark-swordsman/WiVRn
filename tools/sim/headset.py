@@ -68,7 +68,7 @@ class Capture:
 
 class Headset:
     def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False, app=None):
-        s.dir = OUT/'run'/name; s.props = s.dir/'properties'
+        s.old = bool(app); s.dir = OUT/'run'/name; s.props = s.dir/'properties'
         old = s.dir/'capture'; old.is_symlink() and pathlib.Path(os.readlink(old)).unlink(missing_ok=True); old.unlink(missing_ok=True)
         if not keep_config: shutil.rmtree(s.dir, ignore_errors=True)
         for d in ('home', 'config/monado', 'config/wivrn', 'runtime', 'cache', 'data', 'properties'): (s.dir/d).mkdir(parents=True, exist_ok=True)
