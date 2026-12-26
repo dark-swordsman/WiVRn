@@ -42,7 +42,7 @@ if __name__ == '__main__' and sys.argv[1:2] in (['screen'], ['logcat'], ['replay
     sys.exit()
 
 import cv2, numpy as np
-from headset import rotate
+from headset import OUT, rotate
 
 
 def matrix(q): x, y, z, w = q; return np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)], [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)], [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
@@ -58,6 +58,12 @@ def pattern(seed, n=2048):
         else: cv2.line(a, (int(x), int(y)), (int(x+r.integers(-60, 60)), int(y+r.integers(-60, 60))), v, int(r.integers(2, 5)), cv2.LINE_AA)
     return cv2.GaussianBlur(a, (0, 0), .8)
 
+
+def patterns():
+    """six of them, kept in build-sim: drawing them takes longer than everything else at the start"""
+    f = OUT/'patterns.npy'
+    if not f.exists() or f.stat().st_mtime < pathlib.Path(__file__).stat().st_mtime: t = f.with_name(f'patterns.{os.getpid()}-{time.time_ns()}.npy'); np.save(t, np.stack([pattern(i) for i in range(6)])); t.replace(f)
+    return np.load(f)
 
 def RAYS(k=[]):
     """follows each direction to the nearest box or wall, and colours it"""
@@ -104,7 +110,7 @@ class Room:
             x = 1.08
             while x < 2.0: b = r.uniform(.025, .06); t = r.uniform(.18, .27); B.append(((x+b/2, y+t/2, -2.03), (b*.92, t, .06), 0, tuple(r.uniform(.15, .85, 3)))); x += b
         B += [((-1.0, 1.55, -2.385), (.7, .95, .03), 0, (.75, .62, .35)), ((.35, 1.75, -2.385), (.55, .55, .03), 0, (.35, .55, .60)), ((-2.185, 1.6, -.9), (.03, .8, 1.1), 0, (.62, .40, .45)), ((.1, .006, .4), (1.9, .012, 1.4), .05, (.55, .25, .22)), ((-.35, .23, -.05), (.42, .46, .32), .25, (.22, .20, .20)), ((-1.9, .5, -1.9), (.34, 1.0, .34), .5, (.30, .50, .30)), ((-1.9, 1.15, -1.9), (.55, .35, .55), .2, (.22, .48, .22))]
-        s.boxes = B; s.size = np.array([-2.2, 0, -2.4]), np.array([2.2, 2.5, 2.0]); f = lambda x: cp.asarray(np.array(x), 'f4'); s.c, s.h, s.col = f([b[0] for b in B]), f([b[1] for b in B])/2, f([b[3] for b in B]); s.m = f([turn(b[2]).T for b in B]); s.tex = cp.stack([cp.asarray(pattern(i)) for i in range(6)])
+        s.boxes = B; s.size = np.array([-2.2, 0, -2.4]), np.array([2.2, 2.5, 2.0]); f = lambda x: cp.asarray(np.array(x), 'f4'); s.c, s.h, s.col = f([b[0] for b in B]), f([b[1] for b in B])/2, f([b[3] for b in B]); s.m = f([turn(b[2]).T for b in B]); s.tex = cp.asarray(patterns())
     def place(s, yaw=0., shift=(0, 0, 0)):
         """where the room is in the headset's coordinates: turned, then shifted"""
         s.yaw, s.shift = yaw, np.array(shift, float)
@@ -122,9 +128,10 @@ class Room:
         return best
 
 
-def see(room, p, e, step=1, pose=None):
-    """What an eye sees, in colour: the app's picture on top of the room. A quest shows the real room in black and white"""
-    cp = room.cp; a = cp.asarray(p.eye(e)[step//2::step, step//2::step], 'f4')/255; h, w = a.shape[:2]; l, r, u, d = np.tan(p.fovs[e]); y, x = cp.mgrid[:h, :w]; v = cp.stack([l+(r-l)*(x+.5)/w, u+(d-u)*(y+.5)/h, -cp.ones(x.shape)], -1); q = p.poses[e] if pose is None else pose[e]
+def see(room, p, e, step=1, pose=None, app=None):
+    """What an eye sees, in colour: the app's picture on top of the room. A quest shows the real room in black and white.
+    app: the app's picture in another size"""
+    cp = room.cp; a = cp.asarray(p.eye(e)[step//2::step, step//2::step] if app is None else app, 'f4')/255; h, w = a.shape[:2]; l, r, u, d = np.tan(p.fovs[e]); y, x = cp.mgrid[:h, :w]; v = cp.stack([l+(r-l)*(x+.5)/w, u+(d-u)*(y+.5)/h, -cp.ones(x.shape)], -1); q = p.poses[e] if pose is None else pose[e]
     back, _ = room.draw(q[4:], v@cp.asarray(matrix(q[:4]).T)); return cp.clip(a[..., :3]+back*(1-a[..., 3:]), 0, 1)
 
 

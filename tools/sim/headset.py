@@ -1,7 +1,7 @@
 """The simulated headset: starts Monado, the stand-in server and the Linux version of the app in a sandbox of their own,
 moves the head and the controllers, presses buttons, reads the app's log and takes pictures. See docs/simulated-headset.md.
 Nothing here touches the real VR setup: private network, home folder and OpenXR runtime for every run."""
-import json, math, mmap, os, pathlib, re, shutil, socket, struct, subprocess as sp, sys, threading, time
+import json, math, mmap, os, pathlib, re, shutil, socket, struct, subprocess as sp, sys, tempfile, threading, time
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[2]; OUT = ROOT/'build-sim'
 FOV = (-.785, .70, .73, -.87)              # left eye of a Quest 2, in radians: left, right, up, down. The right eye is the mirror image
@@ -47,6 +47,13 @@ class Capture:
     def ask(s): s.want += 1; struct.pack_into('<I', s.map, 12, s.want); s.asked = True
     def picture(s, timeout=5., ahead=False):
         """ahead: ask for the next one right away, so it is there sooner"""
+        end = time.time()+timeout; m = s.header(timeout); w, h = struct.unpack_from('<2I', m, 4); s.asked or s.ask()
+        while struct.unpack_from('<I', m, 16)[0] != s.want:
+            if time.time() > end: raise AssertionError('no picture from the headset')
+            time.sleep(.001)
+        v = struct.unpack_from('<q14f8f', m, 24); p = Picture(np.frombuffer(m, 'u1', w*h*4, 4096).reshape(h, w, 4).copy(), np.array(v[1:15]).reshape(2, 7), np.array(v[15:23]).reshape(2, 4), v[0]); s.asked = False; ahead and s.ask(); return p
+    def header(s, timeout=20.):
+        """the shared file, as soon as Monado has made it"""
         end = time.time()+timeout
         while s.map is None:
             size = 4096+EYE[0]*EYE[1]*8
@@ -56,26 +63,24 @@ class Capture:
             if s.map is None:
                 if time.time() > end: raise AssertionError('no picture from the headset')
                 time.sleep(.02)
-        w, h = struct.unpack_from('<2I', s.map, 4); s.asked or s.ask()
-        while struct.unpack_from('<I', s.map, 16)[0] != s.want:
-            if time.time() > end: raise AssertionError('no picture from the headset')
-            time.sleep(.001)
-        v = struct.unpack_from('<q14f8f', s.map, 24); p = Picture(np.frombuffer(s.map, 'u1', w*h*4, 4096).reshape(h, w, 4).copy(), np.array(v[1:15]).reshape(2, 7), np.array(v[15:23]).reshape(2, 4), v[0]); s.asked = False; ahead and s.ask(); return p
+        return s.map
 
 
 class Headset:
     def __init__(s, name='run', config=None, port=9757, size=640, fps=30, connect=True, keep_config=False, app=None):
         s.dir = OUT/'run'/name; s.props = s.dir/'properties'
+        old = s.dir/'capture'; old.is_symlink() and pathlib.Path(os.readlink(old)).unlink(missing_ok=True); old.unlink(missing_ok=True)
         if not keep_config: shutil.rmtree(s.dir, ignore_errors=True)
         for d in ('home', 'config/monado', 'config/wivrn', 'runtime', 'cache', 'data', 'properties'): (s.dir/d).mkdir(parents=True, exist_ok=True)
         (s.dir/'runtime').chmod(0o700); (s.dir/'runtime'/'monado_comp_ipc').unlink(missing_ok=True)
         w, h = EYE; (s.dir/'config/monado/config_v0.json').write_text(json.dumps(dict(active='remote', remote=dict(version=0, port=4242, view_count=2, w_pixels=2*w, h_pixels=h, w_meters=.13, h_meters=.07))))
         if not keep_config: (s.dir/'config/wivrn/client.json').write_text(json.dumps({'servers': [], 'first_run': False, **(config or {})}))
+        if os.access('/dev/shm', os.W_OK): f, path = tempfile.mkstemp(prefix='wivrn-sim-', dir='/dev/shm'); os.close(f); (s.dir/'capture').symlink_to(path)      # pictures stay in memory
         env = {k: os.environ[k] for k in ('PATH', 'LANG', 'USER', 'WIVRN_SIM_RECORDING_SECONDS') if k in os.environ}
         s.env = dict(env, HOME=str(s.dir/'home'), XDG_CONFIG_HOME=str(s.dir/'config'), XDG_CACHE_HOME=str(s.dir/'cache'), XDG_DATA_HOME=str(s.dir/'data'), XDG_RUNTIME_DIR=str(s.dir/'runtime'), LANG='C.UTF-8',
             XR_RUNTIME_JSON=str(OUT/'monado-build/openxr_monado-dev.json'), SIM_CAPTURE=str(s.dir/'capture'), SIM_FOV=' '.join(map(str, FOV)), XRT_COMPOSITOR_COMPUTE='0', XRT_COMPOSITOR_SCALE_PERCENTAGE='100', XRT_COMPOSITOR_DEFAULT_FRAMERATE='60',
             WIVRN_SIM_PROPERTIES=str(s.props), __GL_SHADER_DISK_CACHE_PATH=str(OUT/'run'))
-        s.head = np.array([0, 1.6, 0.]); s.look = quat(); s.left, s.right = Hand(-.2), Hand(.2); s.lock = threading.RLock(); s.lines = []; s.news = threading.Condition(); s.procs = []; s.closed = False; s.on_line = []
+        s.head = np.array([0, 1.6, 0.]); s.look = quat(); s.left, s.right = Hand(-.2), Hand(.2); s.lock = threading.RLock(); s.lines = []; s.news = threading.Condition(); s.procs = []; s.closed = False; s.on_line = []; s.packed = 0
         s.capture_lock = threading.Lock(); s.capture = Capture(s.dir/'capture'); (s.dir/'moves').write_bytes(bytes(168)); s.moves = np.memmap(s.dir/'moves', float, 'r+', shape=21)
         s.monado = s._start('monado', [OUT/'monado-build/src/xrt/targets/service/monado-service'], stdin=sp.PIPE); s._connect()
         s.server = s._start('server', [OUT/'client/tools/fake_server', str(port), str(size), str(fps)]); time.sleep(.2)
@@ -92,7 +97,7 @@ class Headset:
     def _send(s):
         l, r, u, d = FOV; eye = lambda f, x: struct.pack('<11fI', *f, 0, 0, 0, 1, x, 0, 0, 0); views = eye((l, r, u, d), -IPD/2)+eye((-r, -l, u, d), IPD/2)
         while not s.closed:
-            with s.lock: b = b'mndrmt3\0'+views+struct.pack('<7f4?', *s.look, *s.head, True, False, False, False)+s.left.pack()+s.right.pack(); s.moves[:] = np.r_[s.head, s.look, s.left.pos, s.left.rot, s.right.pos, s.right.rot]
+            with s.lock: s.packed += 1; b = b'mndrmt3\0'+views+struct.pack('<7f4?', *s.look, *s.head, True, False, False, False)+s.left.pack()+s.right.pack(); s.moves[:] = np.r_[s.head, s.look, s.left.pos, s.left.rot, s.right.pos, s.right.rot]
             try: s.sock.sendall(b)
             except OSError: return
             time.sleep(1/120)
@@ -116,6 +121,33 @@ class Headset:
                 if not s.news.wait(max(0, end-time.time())) and time.time() >= end: raise AssertionError(f'not in the log after {timeout:.0f} s: {pattern}')
     def seen(s, pattern, since=0): return [m for l in s.lines[since:] if (m := re.search(pattern, l))]
 
+    def frames(s, n=4, timeout=20.):
+        """wait until the app went round its loop n more times, however long that takes: then it has seen what changed before"""
+        m = s.capture.header(); end = time.time()+timeout
+        with s.lock: mine = s.packed+1
+        while struct.unpack_from('<I', m, 120)[0] < mine:                      # first the headset must have heard of it
+            if time.time() > end: raise AssertionError('the headset does not listen')
+            time.sleep(.002)
+        begin = struct.unpack_from('<I', m, 20)[0]
+        while (struct.unpack_from('<I', m, 20)[0]-begin) & 0xffffffff < n:
+            if time.time() > end or s.app.poll() is not None: raise AssertionError(f'the app did not make {n} frames in {timeout:.0f} s')
+            time.sleep(.003)
+    def settle(s, server=True, timeout=20.):
+        """wait until everything has caught up with the head, and return the picture: the pretend game drew it from here, the app shows it from here, and nothing changes any more"""
+        end = time.time()+timeout; s.frames(3); last = None
+        while time.time() < end:
+            p = s.picture(); here = all(np.linalg.norm((p.poses[0][4:]+p.poses[1][4:])/2-s.head) < 1e-4 and abs(abs(p.poses[e][:4]@s.look)-1) < 1e-6 for e in (0, 1))
+            if here and (not server or s.still()):
+                a = p.rgba.copy(); h = a.shape[0]; a[int(.79*h):int(.86*h)] = 0                 # the frame number, while scanning
+                if last is not None and np.array_equal(a, last): return p
+                last = a
+            else: last = None
+            s.frames(5)
+        raise AssertionError(f'the picture did not come to rest in {timeout:.0f} s')
+    def still(s):
+        """has the pretend game sent a picture for where the head is now"""
+        l = [x for x in (s.dir/'server.log').read_text().splitlines() if x.startswith('still ')]; v = np.array(l[-1].split()[1:], float) if l else np.zeros(7); return np.abs(v[:3]-s.head).max() < 1e-4 and abs(v[3:]@s.look) > 1-1e-6
+
     # movement
     def move(s, seconds=0., head=None, look=None, left=None, right=None, left_rot=None, right_rot=None):
         """glide to new positions; positions in metres in the room, look = (yaw, pitch) in degrees"""
@@ -126,23 +158,24 @@ class Headset:
             with s.lock:
                 for o, n, a, b in t: setattr(o, n, between(a, b, e) if len(a) == 4 else a*(1-e)+b*e)
             if k < 1: time.sleep(1/120)
-        time.sleep(.05)
-    def press(s, hand, button, seconds=.15):
+        s.frames(3)
+    def press(s, hand, button, frames=5):
         h = getattr(s, hand)
         with s.lock: setattr(h, button, 1. if button in ('trigger', 'squeeze') else True)
-        time.sleep(seconds)
+        s.frames(frames)
         with s.lock: setattr(h, button, 0. if button in ('trigger', 'squeeze') else False)
-        time.sleep(.15)
+        s.frames(frames)
     def push(s, hand, y, seconds=.2):
+        """how far something moves depends on the number of frames: 60 a second"""
         with s.lock: getattr(s, hand).stick = [0., y]
-        time.sleep(seconds)
+        s.frames(round(seconds*60))
         with s.lock: getattr(s, hand).stick = [0., 0.]
-        time.sleep(.15)
+        s.frames(5)
     def menu(s):
         with s.lock: s.left.stick_click = s.right.stick_click = True
-        time.sleep(.15)
+        s.frames(5)
         with s.lock: s.left.stick_click = s.right.stick_click = False
-        time.sleep(.15)
+        s.frames(5)
 
     # menus
     def ui(s):
@@ -154,10 +187,18 @@ class Headset:
         p = [float(x) for x in l[0].split()[1:]]; items = []
         for x in l[1:]: v = x.split(' ', 5); items.append((v[5] if len(v) > 5 else '', [float(q) for q in v[:4]], v[4] == '1'))
         return p, items
+    def fresh(s):
+        """wait until the app has written down its menu again, after seeing everything up to now. Not if no menu is open"""
+        s.frames(3); t = time.time_ns(); end = time.time()+1
+        while time.time() < end:
+            try:
+                if (s.props/'ui').stat().st_mtime_ns > t: return
+            except FileNotFoundError: pass
+            time.sleep(.004)
     def find(s, label, timeout=5., last=False):
         """rectangle of a button that is in view, by its text or its ##id. last: take the last one if there are several"""
         end = time.time()+timeout; have = s.__dict__.setdefault('labels', set())
-        if label not in have: have.add(label); s.tell('labels', '\n'.join(sorted(have))); time.sleep(.15)
+        if label not in have: have.add(label); s.tell('labels', '\n'.join(sorted(have))); s.fresh(); s.fresh()
         while True:
             _, items = s.ui(); m = [i for i in items if i[0] == label]
             if m: return m[-1 if last else 0]
@@ -165,9 +206,9 @@ class Headset:
             time.sleep(.1)
     def point(s, x, y):
         """turn the right controller until it points at a pixel of the menu: measures how the pointer reacts, so it needs no geometry"""
-        with s.lock: a = getattr(s, 'aim', (0., 0.)); s.move(0, left_rot=quat(0, -80), right=s.head+rotate(s.look, [.15, -.25, -.1]))
+        a = getattr(s, 'aim', (0., 0.)); s.move(0, left_rot=quat(0, -80), right=s.head+rotate(s.look, [.15, -.25, -.1]))
         def go(a):
-            before = s.ui()[0]; s.aim = tuple(a); s.move(0, right_rot=mul(s.look, quat(*a))); time.sleep(.12); p = s.ui()[0]; return np.array(p) if abs(p[0]) < 1e5 and p != before else None     # past the menu, the old position stays
+            before = s.ui()[0]; s.aim = tuple(a); s.move(0, right_rot=mul(s.look, quat(*a))); s.fresh(); p = s.ui()[0]; return np.array(p) if abs(p[0]) < 1e5 and p != before else None     # past the menu, the old position stays
         def search():
             for a in [(yaw, pitch) for pitch in (10, 0, 20, -10, -20, 30) for yaw in (5, 0, 15, -5, 25, -15)]:
                 p = go(a)
@@ -196,7 +237,7 @@ class Headset:
         for _ in range(6):                                                  # a list may still be scrolling
             _, r, enabled = s.find(label, timeout, last)
             if not enabled: raise AssertionError(f'"{label}" is greyed out')
-            s.point((r[0]+r[2])/2, (r[1]+r[3])/2); time.sleep(.1); (x, y), _ = s.ui(); q = s.find(label, timeout, last)[1]
+            s.point((r[0]+r[2])/2, (r[1]+r[3])/2); s.fresh(); (x, y), _ = s.ui(); q = s.find(label, timeout, last)[1]
             os.environ.get('SIM_DEBUG') and print(label, (x, y), r, q)
             if q == r and r[0] < x < r[2] and r[1] < y < r[3]: return s.press('right', 'trigger')
         raise AssertionError(f'"{label}" does not keep still')
@@ -216,6 +257,7 @@ class Headset:
             p.terminate()
             try: p.wait(5)
             except sp.TimeoutExpired: p.kill(); p.wait()
+        c = s.dir/'capture'; c.is_symlink() and pathlib.Path(os.readlink(c)).unlink(missing_ok=True)
 
 
 def mul(a, b):

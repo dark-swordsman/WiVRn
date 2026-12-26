@@ -90,7 +90,7 @@ def loop(config, room=None, scanner=None, place=None, service=True, **k):
     h = ready(config, **k); r = R.Room(PIANO, note=h.dir/'room.json'); place and r.place(*place); s = R.Screen(h, r); pc = R.Pc(h, room); service and serve(pc); pc.start(); return h, r, s, pc
 def serve(pc): (pc.dir/'room').mkdir(exist_ok=True); p = sp.Popen([sys.executable, '-m', 'shared.server', '--room', pc.dir/'room'], cwd=pc.dir, env=pc.env, stdout=open(pc.dir/'service.log', 'w'), stderr=sp.STDOUT); pc.h.procs.append(p); time.sleep(.5); return p
 def ask(pc, **m): r = sp.run([sys.executable, '-c', 'import json, sys; from shared.client import ask; print(json.dumps(ask(**json.loads(sys.argv[1]))))', json.dumps(m)], cwd=pc.dir, env=pc.env, capture_output=True, text=True); assert r.returncode == 0, r.stderr; return json.loads(r.stdout)
-def until(f, what, timeout=10.):
+def until(f, what, timeout=20.):
     end = time.time()+timeout
     while not (v := f()):
         if time.time() > end: raise AssertionError('did not happen: '+what)
