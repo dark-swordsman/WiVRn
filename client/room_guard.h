@@ -1,0 +1,211 @@
+/*
+ * WiVRn VR streaming
+ * Copyright (C) 2026  dark
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+// Warnings for walking around in the real room during a game: dots on real surfaces, boundaries placed by the user, and an
+// outline of the floor plan. Everything is in the coordinates of the saved room and only shown while its place is known.
+// A help, not a safety system: the boundary of the headset stays on.
+// Plain data and maths, tested by tools/room_guard_test.cpp. Settings file: room_guard.cpp, drawing: scenes/guard_view.*
+
+#include "box_set.h"
+
+#include <array>
+#include <cstdint>
+#include <iosfwd>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace room_guard
+{
+// Where the head and the hands are, in room coordinates. Empty: not tracked, so it can't warn about anything
+struct body
+{
+	std::array<std::optional<glm::vec3>, 3> parts; // head, left hand, right hand
+};
+
+struct settings
+{
+	bool dots = false;
+	bool boundaries = false;
+	bool outline = false;
+
+	// Horizontal distances in metres: from here on it starts to show, and here it has its full strength
+	float show = 0.7;
+	float full = 0.3;
+	// Things higher than this above a hand or the eyes are out of its reach, and don't count for it
+	float above = 0.3;
+	float dots_strength = 0.8;
+	float boundaries_strength = 0.8;
+	float outline_strength = 0.25;
+	float outline_range = 3;
+};
+
+struct boundary
+{
+	enum class shape
+	{
+		wall, // from the floor up
+		box, // something with a depth
+		edge, // a line, such as the edge of a table
+	};
+	std::string name;
+	std::string room; // the saved room it belongs to
+	shape kind = shape::box;
+	bool enabled = true;
+	passthrough_box box; // in the coordinates of that room, without space in front and on the sides
+
+	// Not saved, see update()
+	bool near = false;
+	float light = 0; // 0 to 1
+};
+
+constexpr size_t max_boundaries = 48;
+// The same limits as in room-scan/guard.py
+constexpr size_t max_dots = 40'000;
+constexpr size_t max_lines = 8'000;
+constexpr size_t max_suggestions = 24;
+constexpr uint16_t port = 47601;
+
+// Horizontal distance from a point to a box, 0 inside. The height does not matter
+float distance(const passthrough_box & b, glm::vec3 p);
+// Nearest part of the body that could touch it. Low things count for all, things overhead only for a hand (or head) that is up there
+float distance(const passthrough_box & b, const body & who, float above);
+
+struct set
+{
+	settings options;
+	std::vector<boundary> boundaries;
+	size_t selected = 0;
+
+	bool any() const
+	{
+		return options.dots or options.boundaries or options.outline;
+	}
+	bool here(const boundary & b, const box_set & room) const
+	{
+		return room.place_valid and not room.room.empty() and b.room == room.room;
+	}
+	boundary * current()
+	{
+		return selected < boundaries.size() ? &boundaries[selected] : nullptr;
+	}
+	std::string free_name(const std::string & wanted, const boundary * except = nullptr) const;
+	// The box is in the coordinates of the headset. Nothing if the room is not known, or there are too many
+	boundary * add(const std::string & name, boundary::shape kind, const passthrough_box & box, const box_set & room);
+	void remove_current();
+	// The place of a boundary in the coordinates of the headset, and back
+	void put(boundary & b, const passthrough_box & box, const box_set & room);
+
+	// Fades the boundaries. seconds: since the last call. everything: show all, for the settings page
+	void update(const body & who, const box_set & room, float seconds, bool everything = false);
+
+	// The last recording becomes the saved room. Call before box_set::room_saved: `room` still has the old name and place.
+	// Boundaries of the old room move along if its place is known, otherwise they stay with the old room
+	void room_saved(const std::string & name, const box_set & room);
+
+	void save(std::ostream & json) const;
+	void load(const simdjson::dom::element & root);
+};
+
+// Is the room still where it was found? Coordinates that moved unnoticed would put every warning in the wrong place,
+// and that is worse than no warning: when in doubt, no.
+class trust
+{
+public:
+	static constexpr float jump = 0.3f; // metres on top of what a head can move in the time
+	static constexpr float speed = 4; // metres per second
+	static constexpr double lost_time = 3; // seconds without tracking
+
+	void found()
+	{
+		good = true;
+		lost_since.reset();
+	}
+	void doubt()
+	{
+		good = false;
+	}
+	// head: empty while tracking is lost
+	void update(double now, uint32_t stage_changes, std::optional<glm::vec3> head);
+	bool operator()() const
+	{
+		return good;
+	}
+
+private:
+	bool good = false;
+	std::optional<uint32_t> changes;
+	std::optional<std::pair<double, glm::vec3>> last;
+	std::optional<double> lost_since;
+	double last_call = 0;
+};
+
+// The floor plan from the PC
+struct plan
+{
+	std::string room;
+	float floor = 0;
+	std::vector<glm::vec3> dots;
+	std::vector<std::array<glm::vec3, 2>> lines;
+	std::vector<boundary> suggestions; // light and near are not used
+
+	// One line of json, then dots and lines. Nothing if it is damaged or not finished
+	static std::optional<plan> parse(std::span<const char> data);
+	// Without the ones that are a boundary already
+	void drop_known(const std::vector<boundary> & boundaries);
+};
+
+// One dot or line for the graphics card, in room coordinates. Must match shaders/room_guard.glsl
+struct mark
+{
+	glm::vec3 a;
+	float width;
+	glm::vec3 b; // the same as a: a dot
+	uint32_t colour; // red in the lowest byte, then green, blue and strength
+};
+static_assert(sizeof(mark) == 32);
+
+constexpr uint32_t colour(float r, float g, float b, float a = 1)
+{
+	const auto c = [](float x) { return uint32_t((x < 0 ? 0 : x > 1 ? 1 : x) * 255 + 0.5f); };
+	return c(r) | c(g) << 8 | c(b) << 16 | c(a) << 24;
+}
+
+// Edges of a boundary and a grid on its upright sides
+void draw(std::vector<mark> & out, const passthrough_box & b, uint32_t colour);
+
+// Dots sorted by place, so that only those around the user are drawn
+class dot_grid
+{
+	static constexpr float cell = 0.5;
+	glm::ivec2 from{0}, size{0};
+	std::vector<uint32_t> start; // first dot of each cell
+
+public:
+	static constexpr uint32_t max_drawn = 12'000;
+	std::vector<glm::vec3> sorted;
+
+	dot_grid() = default;
+	explicit dot_grid(std::vector<glm::vec3> dots);
+	// First dot and number of dots, for all cells that reach within `range` of the body
+	std::vector<std::pair<uint32_t, uint32_t>> near(const body & who, float range) const;
+};
+} // namespace room_guard

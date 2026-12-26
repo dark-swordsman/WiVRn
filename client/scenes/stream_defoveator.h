@@ -22,6 +22,7 @@
 #include "passthrough_box.h"
 #include "vk/allocation.h"
 #include "wivrn_packets.h"
+#include <functional>
 #include <vulkan/vulkan_raii.hpp>
 #include <openxr/openxr.h>
 
@@ -87,6 +88,12 @@ public:
 
 	void reset_pipelines();
 
+	// For what is drawn on top, in the same pass
+	vk::RenderPass get_renderpass() const
+	{
+		return *renderpass;
+	}
+
 	void defoveate(
 	        vk::raii::CommandBuffer & command_buffer,
 	        const std::array<wivrn::to_headset::foveation_parameter, 2> & foveation,
@@ -94,7 +101,8 @@ public:
 	        std::array<float, 4> scale,
 	        std::array<float, 4> bias,
 	        const std::array<passthrough_box::uniforms, 2> & box,
-	        int destination);
+	        int destination,
+	        const std::function<void(uint32_t view)> & on_top = {}); // draws more, in the same pass
 
 	static XrExtent2Di defoveated_size(const wivrn::to_headset::foveation_parameter &);
 };

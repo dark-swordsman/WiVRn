@@ -20,6 +20,7 @@
 #pragma once
 
 #include "box_set.h"
+#include "room_guard.h"
 #include "wivrn_discover.h"
 #include "wivrn_packets.h"
 
@@ -88,6 +89,8 @@ public:
 	box_set boxes;
 	// The only box of piano11 and before. Still written, from the piano box, so that going back to it works
 	passthrough_box box;
+	// warnings about the real room
+	room_guard::set guard;
 	// look for the saved room when the stream starts, and suggest it when the coordinates moved
 	bool find_room_auto = true;
 	// frames per second used for the scan

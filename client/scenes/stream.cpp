@@ -1057,10 +1057,12 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		}
 	}
 
+	const bool warn = swapchain and defoveator and update_guard(frame_state.predictedDisplayTime);
+
 	// Allow the headset to time warp if we are redisplaying a frame
 	if ((not application::get_hmd_traits().discard_frame) or
 	    std::ranges::any_of(current_blit_handles, [](const auto & h) { return h and h->feedback.times_displayed < 2; }) or
-	    is_gui_interactable() or scan or tool)
+	    is_gui_interactable() or scan or tool or warn or guard_tool)
 	{
 		assert(swapchain);
 
@@ -1103,13 +1105,24 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const auto box = get_box_uniforms(pose, fov, frame_state.predictedDisplayTime);
 		const bool use_box = box[0].active();
 
+		std::function<void(uint32_t)> on_top;
+		if (warn)
+			on_top = [&, eyes = [&] {
+				std::array<XrPosef, view_count> res;
+				const auto views = session.locate_views(viewconfig, frame_state.predictedDisplayTime, application::space(xr::spaces::world)).second;
+				for (size_t i = 0; i < view_count; ++i)
+					res[i] = views[i].pose;
+				return res;
+			}()](uint32_t view) { draw_guard(view, pose, fov, eyes); };
+
 		defoveator->defoveate(command_buffer,
 		                      foveation,
 		                      images,
 		                      {scale, scale, scale, 1.},
 		                      {bias, bias, bias, 0.},
 		                      box,
-		                      image_index);
+		                      image_index,
+		                      on_top);
 
 		const bool show_room = tool and tool->what != room_tool::kind::box;
 		if (show_room or (scan and not scan->find))
@@ -1358,7 +1371,7 @@ void scenes::stream::start_scan(bool find, bool automatic)
 void scenes::stream::update_auto_find(XrTime now)
 {
 	const auto & config = application::get_config();
-	const bool idle = state_ == state::streaming and not scan and not tool and not marking and
+	const bool idle = state_ == state::streaming and not scan and not tool and not marking and not guard_tool and
 	                  not is_gui_interactable() and gui_status != stream_tab::foveation_settings and next_gui_status == gui_status and
 	                  application::get_session_state() == XR_SESSION_STATE_FOCUSED and
 	                  system.passthrough_supported() != xr::passthrough_type::none;
@@ -1463,7 +1476,9 @@ void scenes::stream::check_saved_room()
 	{
 		pending_save = 0;
 		auto & config = application::get_config();
+		config.guard.room_saved(p->first, config.boxes); // needs the old place
 		config.boxes.room_saved(p->first);
+		guard_room_found();
 		shared_boxes.clear();
 		config.save();
 		finder.found();
@@ -1508,6 +1523,8 @@ void scenes::stream::check_found_room()
 	if (auto p = room_place(id))
 		std::tie(room, place) = *p;
 	const auto unsure = config.boxes.found(room, place, box);
+	if (place)
+		guard_room_found();
 	shared_boxes.clear(); // the recorder may have been restarted: tell it again
 	if (not scan or not scan->automatic)
 		config.box_enabled = true;
@@ -1669,6 +1686,11 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		box = tool->box;
 		mode = tool->what == room_tool::kind::box ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
 		edited = config.boxes.current();
+	}
+	else if (guard_tool)
+	{
+		box = guard_tool->box;
+		mode = ::passthrough_box::mode::marking;
 	}
 	else if (marking)
 	{
@@ -1849,6 +1871,8 @@ void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint
 	vk::Extent2D extent = {(uint32_t)swapchain.width(), (uint32_t)swapchain.height()};
 
 	paint.reset();
+	guard.reset();
+	guard_shown.clear();
 	defoveator.emplace(
 	        device,
 	        physical_device,

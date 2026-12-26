@@ -344,7 +344,8 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
                                   std::array<float, 4> scale,
                                   std::array<float, 4> bias,
                                   const std::array<passthrough_box::uniforms, 2> & box,
-                                  int destination)
+                                  int destination,
+                                  const std::function<void(uint32_t view)> & on_top)
 {
 	if (destination < 0 || destination >= (int)output_images.size())
 		throw std::runtime_error("Invalid destination image index");
@@ -483,6 +484,8 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		command_buffer.pushConstants<vert_pc>(*pipeline.layout, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, pc);
 		command_buffer.bindVertexBuffers(0, vk::Buffer(buffer), vertices_size * view);
 		command_buffer.draw(required_vertices(foveation[view]), 1, 0, 0);
+		if (on_top)
+			on_top(view);
 		command_buffer.endRenderPass();
 	}
 }

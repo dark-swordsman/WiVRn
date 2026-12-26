@@ -481,6 +481,9 @@ void scenes::stream::gui_settings(float)
 		case settings_page::passthrough_box:
 			wivrn::gui::settings_passthrough_box(ctx);
 			break;
+		case settings_page::boundaries:
+			wivrn::gui::settings_boundaries(ctx, guard_settings());
+			break;
 		case settings_page::debug:
 			wivrn::gui::settings_debug(ctx);
 			break;
@@ -977,6 +980,11 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			close_tool();
 			stored_gui_status = stream_tab::settings;
 		}
+		if (guard_tool and gui_status != stream_tab::foveation_settings)
+		{
+			guard_tool.reset();
+			stored_gui_status = stream_tab::settings;
+		}
 		if (scan and gui_status != stream_tab::foveation_settings)
 		{
 			cancel_scan();
@@ -1063,7 +1071,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		switch (gui_status)
 		{
 			case stream_tab::foveation_settings: {
-				if (marking or scan or tool)
+				if (marking or scan or tool or guard_tool)
 				{
 					// Above the line of sight, to leave the view of the piano clear
 					imgui_ctx->layers()[0].orientation = head_position->second;
@@ -1255,6 +1263,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			}
 			else if (tool)
 				gui_room_tool(predicted_display_time, predicted_display_period * 1.e-9f);
+			else if (guard_tool)
+				gui_boundary_tool(predicted_display_time, predicted_display_period * 1.e-9f);
 			else if (marking)
 				gui_box_marking(predicted_display_time, predicted_display_period * 1.e-9f);
 			else
@@ -1403,6 +1413,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			if (system.passthrough_supported() != xr::passthrough_type::none)
 			{
 				settings_item(ICON_FA_CUBE, _("Boxes"), settings_page::passthrough_box);
+				settings_item(ICON_FA_TRIANGLE_EXCLAMATION, _("Room"), settings_page::boundaries);
 				settings_item(ICON_FA_BUG, "Debug", settings_page::debug);
 			}
 

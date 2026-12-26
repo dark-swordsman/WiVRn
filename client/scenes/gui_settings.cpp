@@ -1059,6 +1059,209 @@ void settings_passthrough_box(const settings_context & ctx)
 	render_settings(ctx, "##passthrough_box_one", list);
 }
 
+void settings_boundaries(const settings_context & ctx, const guard_context & room)
+{
+	auto & config = ctx.config;
+	auto & set = config.guard;
+	auto & o = set.options;
+	const room_guard::settings standard = ctx.default_config.guard.options;
+	std::vector<setting> list;
+	const bool shown = room.place_known and room.trusted;
+	const std::string find_first = _("Use Find my room first.");
+	const auto recorder = pc_recorder_status();
+
+	const std::string pieces = room.plan ? fmt::format(_F("Floor plan loaded: {} dots, {} lines."), room.plan->dots.size(), room.plan->lines.size()) : room.loading ? _("Loading the floor plan from the PC...") : _("No floor plan from the PC yet: no dots and no outline.");
+	list.push_back({
+	        .id = "##guard_place",
+	        .label = shown ? _("Your room is in place") : _("Warnings are hidden"),
+	        .description = shown ? pieces : room.place_known ? _("The headset may have moved its coordinates. Look at the outlines: if they are still in the right place, say so. Otherwise find your room again.") : _("The place of your room is not known."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Find my room"),
+	        .on_click = room.find,
+	        .enabled = [&recorder] { return recorder.has_value(); },
+	        .disabled_tooltip = _("The recorder on the PC is not running."),
+	});
+	if (room.place_known and not room.trusted)
+		list.push_back({
+		        .id = "##guard_confirm",
+		        .label = _("Still in the right place"),
+		        .ui = ui_kind::button,
+		        .button_label = _("It is right"),
+		        .on_click = room.confirm,
+		});
+
+	const auto toggle = [&](const char * id, std::string label, std::string description, bool room_guard::settings::* member) {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(description),
+		        .ui = ui_kind::toggle,
+		        .get_bool = [&o, member] { return o.*member; },
+		        .set_bool = [&config, &o, member](bool v) { o.*member = v; config.save(); },
+		        .default_bool = standard.*member,
+		});
+	};
+	toggle("##guard_dots", _("Warning dots"), _("Red circles on real things from your room scan, when you or your hands come near."), &room_guard::settings::dots);
+	toggle("##guard_boundaries", _("Boundaries"), _("Walls, boxes and edges that you placed. They appear when you come near."), &room_guard::settings::boundaries);
+	toggle("##guard_outline", _("Room outline"), _("Faint lines on the floor around walls and furniture, to find your way."), &room_guard::settings::outline);
+
+	const auto slider = [&](const char * id, std::string label, std::string description, float room_guard::settings::* member, float scale, int min, int max, const char * fmt) {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(description),
+		        .ui = ui_kind::slider,
+		        .get_int = [&o, member, scale] { return int(std::lround(o.*member * scale)); },
+		        .set_int = [&config, &o, member, scale](int v) { o.*member = v / scale; config.save(); },
+		        .v_min = min,
+		        .v_max = max,
+		        .fmt = fmt,
+		        .default_int = int(std::lround(standard.*member * scale)),
+		});
+	};
+	slider("##guard_show", _("Appears at"), _("Distance over the floor from your head or a hand. Height does not matter, so low things count too."), &room_guard::settings::show, 100, 20, 200, "%d cm");
+	slider("##guard_full", _("Full strength at"), "", &room_guard::settings::full, 100, 0, 150, "%d cm");
+	slider("##guard_above", _("Reach upwards"), _("Things higher than this above a hand or your eyes don't count: a lamp warns only when you reach for it."), &room_guard::settings::above, 100, 0, 150, "%d cm");
+	slider("##guard_dots_strength", _("Strength of the dots"), "", &room_guard::settings::dots_strength, 100, 10, 100, "%d%%");
+	slider("##guard_boundaries_strength", _("Strength of the boundaries"), "", &room_guard::settings::boundaries_strength, 100, 10, 100, "%d%%");
+	slider("##guard_outline_strength", _("Strength of the outline"), "", &room_guard::settings::outline_strength, 100, 5, 100, "%d%%");
+	slider("##guard_outline_range", _("Range of the outline"), "", &room_guard::settings::outline_range, 10, 10, 100, "%d x 10 cm");
+
+	ui::page_header(_("Room warnings"), _("A help for moving around, not a safety system: keep the boundary of the headset on. It knows your room as it was recorded. Moved furniture, people and pets are not in it."));
+	render_settings(ctx, "##boundaries", list);
+	list.clear();
+
+	const bool full = set.boundaries.size() >= room_guard::max_boundaries;
+	const auto add = [&](const char * id, std::string label, std::string description, std::string button, room_guard::boundary::shape kind) {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(description),
+		        .ui = ui_kind::button,
+		        .button_label = std::move(button),
+		        .on_click = [&room, kind] { room.mark(kind); },
+		        .enabled = [shown, full] { return shown and not full; },
+		        .disabled_tooltip = full ? fmt::format(_F("At most {} boundaries."), room_guard::max_boundaries) : find_first,
+		});
+	};
+	using shape = room_guard::boundary::shape;
+	add("##guard_wall", _("New wall"), _("Touch its two ends."), _("Mark a wall"), shape::wall);
+	add("##guard_box", _("New box"), _("Touch two front corners and the back of a desk, shelf or bed."), _("Mark a solid box"), shape::box);
+	add("##guard_edge", _("New edge"), _("Touch the two ends of a table edge, a step or a beam."), _("Mark an edge"), shape::edge);
+
+	// Suggestions are only drawn on this page, and become boundaries one by one
+	const auto names = [](const auto & things) {
+		std::vector<std::string> res;
+		for (const auto & x: things)
+			res.push_back(x.name);
+		return res;
+	};
+	if (shown and room.suggestions and not room.suggestions->empty())
+	{
+		auto & s = *room.suggestions;
+		size_t & chosen = *room.suggestion;
+		chosen = std::min(chosen, s.size() - 1);
+		list.push_back({
+		        .id = "##guard_suggestion",
+		        .label = _("Suggestions from your scan"),
+		        .description = _("Drawn in blue in the room while this page is open, the chosen one brighter. They do nothing until you add them."),
+		        .ui = ui_kind::combo,
+		        .get_int = [&chosen] { return int(chosen); },
+		        .set_int = [&chosen](int v) { chosen = v; },
+		        .options = [&] { return names(s); },
+		        .title = _("Suggestions from your scan"),
+		});
+		list.push_back({
+		        .id = "##guard_suggestion_add",
+		        .label = _("Use this suggestion"),
+		        .ui = ui_kind::button,
+		        .button_label = _("Add it"),
+		        .on_click = [&] {
+			        passthrough_box box = s[chosen].box;
+			        config.boxes.place.move(box);
+			        if (set.add(s[chosen].name, s[chosen].kind, box, config.boxes))
+			        {
+				        o.boundaries = true;
+				        s.erase(s.begin() + chosen);
+				        config.save();
+			        } },
+		        .enabled = [full] { return not full; },
+		});
+		list.push_back({
+		        .id = "##guard_suggestion_skip",
+		        .label = _("Not this one"),
+		        .ui = ui_kind::button,
+		        .button_label = _("Skip it"),
+		        .on_click = [&] { s.erase(s.begin() + chosen); },
+		});
+	}
+	ui::page_header(_("Boundaries"), "");
+	render_settings(ctx, "##boundaries_add", list);
+	list.clear();
+
+	auto * const b = set.current();
+	if (not b)
+		return;
+	const bool here = set.here(*b, config.boxes);
+	list.push_back({
+	        .id = "##guard_select",
+	        .label = _("Boundary"),
+	        .description = here ? _("The one to change. It is green while this page is open.") : room.place_known ? _("This one belongs to another saved room and is not shown.") : "",
+	        .ui = ui_kind::combo,
+	        .get_int = [&set] { return int(set.selected); },
+	        .set_int = [&set](int v) { set.selected = v; },
+	        .options = [&] { return names(set.boundaries); },
+	        .title = _("Boundary"),
+	});
+	std::vector<std::string> choices{b->name};
+	for (const auto & name: {_("Wall"), _("Desk"), _("Table"), _("Shelf"), _("Cabinet"), _("Bed"), _("Couch"), _("Chair"), _("Piano"), _("Door"), _("Window"), _("Lamp"), _("Step"), _("Corner"), _("Box"), _("Edge")})
+		if (auto n = set.free_name(name, b); n != b->name)
+			choices.push_back(n);
+	list.push_back({
+	        .id = "##guard_name",
+	        .label = _("Name"),
+	        .ui = ui_kind::combo,
+	        .get_int = [] { return 0; },
+	        .set_int = [&config, b, &choices](int v) { b->name = choices[v]; config.save(); },
+	        .options = [&choices] { return choices; },
+	        .title = _("Name"),
+	});
+	list.push_back({
+	        .id = "##guard_on",
+	        .label = _("Use this boundary"),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [b] { return b->enabled; },
+	        .set_bool = [&config, b](bool v) { b->enabled = v; config.save(); },
+	});
+	list.push_back({
+	        .id = "##guard_move",
+	        .label = _("Position"),
+	        .ui = ui_kind::button,
+	        .button_label = _("Move it by hand"),
+	        .on_click = room.move,
+	        .enabled = [here, shown] { return here and shown; },
+	        .disabled_tooltip = find_first,
+	});
+	// Asked twice, and last: it invalidates b
+	static double pressed = -10;
+	const bool sure = ImGui::GetTime() - pressed < 4;
+	list.push_back({
+	        .id = "##guard_remove",
+	        .label = _("Remove boundary"),
+	        .ui = ui_kind::button,
+	        .button_label = sure ? _("Press again to delete") : _("Delete this boundary"),
+	        .on_click = [&config, &set, sure] {
+		        pressed = sure ? -10 : ImGui::GetTime();
+		        if (sure)
+		        {
+			        set.remove_current();
+			        config.save();
+		        } },
+	});
+	ui::page_header(b->name, "");
+	render_settings(ctx, "##boundaries_one", list);
+}
+
 // The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds
 std::optional<std::string> pc_recorder_status()
 {

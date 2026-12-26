@@ -25,6 +25,8 @@
 #include "configuration.h"
 #include "decoder/shard_accumulator.h"
 #include "foveation.h"
+#include "guard_view.h"
+#include "gui_settings.h"
 #include "render/imgui_impl.h"
 #include "scene.h"
 #include "scenes/input_profile.h"
@@ -191,6 +193,7 @@ private:
 		theme,
 		system,
 		passthrough_box,
+		boundaries,
 		debug,
 	};
 	settings_page current_settings_page = settings_page::video;
@@ -271,6 +274,34 @@ private:
 		std::optional<std::pair<glm::vec3, glm::quat>> grab; // last controller position while A is held
 	};
 	std::optional<room_tool> tool;
+	// Warnings about the real room, in stream_guard.cpp
+	struct boundary_tool
+	{
+		room_guard::boundary::shape kind{};
+		bool moving = false; // the selected one, otherwise a new one is marked
+		std::vector<glm::vec3> points;
+		::passthrough_box box;
+		// Buttons held at the start are ignored until they are released
+		bool ok_held = true;
+		bool ok_new = true;
+		bool cancel_held = true;
+		std::optional<std::pair<glm::vec3, glm::quat>> grab;
+	};
+	std::optional<boundary_tool> guard_tool;
+	std::optional<guard_view> guard;
+	guard_loader guard_pc;
+	std::string guard_shown; // room of the floor plan that guard has
+	size_t guard_suggestion = 0;
+	XrTime guard_time = 0, guard_begin = 0;
+	bool guard_known = false; // place of the room, in the last frame
+	bool guard_told = false; // the user knows that there are no warnings
+	const room_guard::plan * floor_plan() const;
+	void guard_room_found();
+	bool update_guard(XrTime now); // false if there is nothing to draw
+	void draw_guard(uint32_t view, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrPosef, view_count> & eyes);
+	wivrn::gui::guard_context guard_settings();
+	void gui_boundary_tool(XrTime predicted_display_time, float predicted_display_period);
+
 	// Where check points were touched, until the headset moves its coordinates
 	std::map<int, glm::vec3> touched_points;
 	uint32_t touched_stage = 0;

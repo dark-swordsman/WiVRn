@@ -363,6 +363,10 @@ const std::vector<config_field> & configuration::config_fields()
 		                c.boxes.load(root);
 		                c.boxes.load_single(c.box); },
 	        },
+	        {
+	                .save = [](std::ostream & json, const configuration & c) { c.guard.save(json); },
+	                .load = [](simdjson::dom::element root, configuration & c) { c.guard.load(root); },
+	        },
 	        scalar("find_room_auto", &configuration::find_room_auto),
 	        scalar("scan_rate", &configuration::scan_rate),
 	        scalar("scan_size", &configuration::scan_size),

@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include "room_guard.h"
+
 #include <functional>
 #include <optional>
 
@@ -63,6 +65,21 @@ struct settings_context
 	std::function<void()> save_scanned_room;             // make the last recording the saved room
 };
 
+// what the page about warnings needs from the stream
+struct guard_context
+{
+	bool place_known = false; // the room was found
+	bool trusted = false; // and nothing suspicious has happened since
+	const room_guard::plan * plan = nullptr;
+	bool loading = false;
+	std::vector<room_guard::boundary> * suggestions = nullptr;
+	size_t * suggestion = nullptr;
+	std::function<void()> confirm;
+	std::function<void()> find;
+	std::function<void(room_guard::boundary::shape)> mark;
+	std::function<void()> move;
+};
+
 void settings_video(const settings_context &);
 void settings_streaming(const settings_context &);
 void settings_post_processing(const settings_context &);
@@ -72,6 +89,7 @@ bool settings_tracking(const settings_context &);
 void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
 void settings_passthrough_box(const settings_context &);
+void settings_boundaries(const settings_context &, const guard_context &);
 void settings_debug(const settings_context &);
 // What the room scan recorder on the PC is doing, empty if it is not running
 std::optional<std::string> pc_recorder_status();
