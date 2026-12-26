@@ -11,8 +11,12 @@ SCANNER = pathlib.Path(os.environ.get('ROOM_SCAN', pathlib.Path.home()/'Projects
 def screen():
     c = socket.socket(socket.AF_UNIX); c.connect(str(RUN/'runtime/screen')); out = sys.stdout.buffer
     while b := c.recv(1 << 18): out.write(b); out.flush()
-def logcat():
-    """the app's log in the form of adb logcat, new lines only"""
+def logcat(*args):
+    """the app's log in the form of adb logcat, new lines only. -d -T <time>: the lines since then, and no more"""
+    if '-d' in args:
+        since = args[args.index('-T')+1]
+        for l in open(RUN/'app.log'): t, _, l = l.rstrip('\n').partition(' '); t = float(t); t = f'{time.strftime("%m-%d %H:%M:%S", time.localtime(t))}.{int(t%1*1000):03d}'; t >= since and print(t, l)
+        return
     print('--------- beginning of main', flush=True); f = open(RUN/'app.log'); f.seek(0, 2); part = ''; pid = 0
     while True:
         part += f.readline()

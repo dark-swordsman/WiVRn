@@ -9,5 +9,5 @@ what=$1; shift
 case $what in
 	shell) if [ $# -gt 0 ]; then eval "$*"; else while read -r line; do eval "$line"; done; fi ;;
 	exec-out) eval "$*" ;;
-	logcat) exec "$SIM_PYTHON" "$SIM_TOOLS/room.py" logcat ;;
+	logcat) exec "$SIM_PYTHON" "$SIM_TOOLS/room.py" logcat "$@" ;;
 esac
