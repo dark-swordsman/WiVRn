@@ -16,9 +16,10 @@ if [ ! -f ks.keystore ]; then
     (umask 077; echo "signingKeyPassword=$pw" > gradle.properties)
 fi
 # Stay out of the way: three quarters of the CPU threads at idle priority. FULL_SPEED=1 uses the whole CPU.
+# BUILD_THREADS=4 uses fewer.
 limit=()
 if [ -z "$FULL_SPEED" ]; then
-    all=$(nproc) n=$(( $(nproc) * 3 / 4 )); [ "$n" -ge 1 ] || n=1
+    all=$(nproc) n=${BUILD_THREADS:-$(( $(nproc) * 3 / 4 ))}; [ "$n" -ge 1 ] || n=1
     export CMAKE_BUILD_PARALLEL_LEVEL=$n
     cores=0-$((all - 1)); [ "$all" != 16 ] || cores=2-7,10-15   # 8 cores with 2 threads each: leave two whole cores free
     limit=(systemd-run --user --scope --quiet --collect -p CPUQuota=${n}00% -p CPUWeight=idle -p IOWeight=1 -p MemoryHigh=10G
