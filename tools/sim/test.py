@@ -40,7 +40,7 @@ def watch(h):
 HEADSETS = []
 def page(h, name):
     m = h.mark(); h.menu(); q = h.wait(r'Switch tab from hidden to (\w+)', m)
-    if q[1] == 'foveation_settings': print('  note: the menu opened on the foveation screen, a known mistake of the app after Find my room'); h.press('right', 'b'); h.wait('to settings', m)
+    if q[1] == 'foveation_settings': print('  note: the menu opened on the foveation screen, a known mistake of the app after Find my room'); h.press('right', 'b'); h.wait('to settings', m); h.menu(); h.wait('to hidden', m); time.sleep(.3); m = h.mark(); h.menu(); h.wait('to settings', m)      # again, so that the menu is in front of the head
     time.sleep(.3); h.show(name, (200, 400)); h.click(name); time.sleep(.3)
 def save(h, name, p=None): import cv2; p = p or h.picture(); a = p.rgba.astype(float); cv2.imwrite(str(h.dir/f'{name}.png'), (a[..., [2, 1, 0]]+(255-a[..., 3:])*[.35, .45, .4]).clip(0, 255).astype('u1')); return p
 def rays(p, e, n=8):
