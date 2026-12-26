@@ -223,8 +223,18 @@ class Headset:
             if q is None: raise AssertionError('lost the menu')
             p = q
         raise AssertionError(f'could not point at {x:.0f}, {y:.0f}: got to {p}, turned {a}')
+    direct = not os.environ.get('SIM_POINT')                                # use menu items without pointing at them: faster, and the same code of the app runs
+    def do(s, verb, label, timeout=5., last=False):
+        """press a menu item, or scroll to it, without the controller"""
+        done = s.props/'done'; done.unlink(missing_ok=True); s.tell('do', f'{verb} {"last" if last else "first"} {label}'); end = time.time()+timeout
+        while not done.exists():
+            if time.time() > end or s.app.poll() is not None: (s.props/'do').unlink(missing_ok=True); raise AssertionError(f'no "{label}" in the menu')
+            time.sleep(.003)
+        if done.read_text().strip() != 'ok': raise AssertionError(f'"{label}" is greyed out')
+        s.frames(4)
     def show(s, label, area, tries=25):
         """scroll with the right stick until a button is in view; area: a point of the page or list to scroll"""
+        if s.direct: s.do('scroll', label); return s.fresh()
         for _ in range(tries):
             try:
                 r = s.find(label, 0)[1]
@@ -233,6 +243,7 @@ class Headset:
             s.point(*area); s.push('right', -1, .12)
         raise AssertionError(f'could not scroll to "{label}"')
     def click(s, label, timeout=5., last=False):
+        if s.direct: return s.do('press', label, timeout, last)
         for _ in range(6):                                                  # a list may still be scrolling
             _, r, enabled = s.find(label, timeout, last)
             if not enabled: raise AssertionError(f'"{label}" is greyed out')
