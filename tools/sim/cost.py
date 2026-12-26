@@ -12,7 +12,7 @@ def processes():
         except OSError: pass
     return out
 class Watch:
-    """looks at a process and everything below it, from outside of the sandbox, ten times a second"""
+    """looks at a process and everything below it, from outside of the sandbox, twice a second"""
     def __init__(s, pid):
         s.pid, s.cpu, s.name, s.ram, s.gpu, s.enc, s.end = pid, {}, {}, {}, {}, {}, False; s.T = time.time(); s.t = [threading.Thread(target=f, daemon=True) for f in (s.look, s.graphics)]; [t.start() for t in s.t]
     def look(s):
@@ -23,7 +23,7 @@ class Watch:
                 s.cpu[p], s.ram[p] = all_[p][1], max(s.ram.get(p, 0), all_[p][2])
                 try: s.name[p] = open(f'/proc/{p}/cmdline').read().replace('\0', ' ') or s.name.get(p, '')       # a process can change its program
                 except OSError: pass
-            time.sleep(.1)
+            time.sleep(.5)
     def graphics(s):
         """nvidia-smi: share of each second, for each process"""
         try: s.smi = sp.Popen(['nvidia-smi', 'pmon', '-s', 'u', '-d', '1'], stdout=sp.PIPE, text=True)
