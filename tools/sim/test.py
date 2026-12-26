@@ -264,6 +264,7 @@ if __name__ == '__main__':
     if a.l: [print(f'{k:14} {f.__doc__}') for k, f in TESTS.items()]; sys.exit()
     if a.live == 'off': os.environ.pop('WIVRN_SIM_LIVE', None)
     elif a.live: os.environ['WIVRN_SIM_LIVE'] = os.path.abspath(a.live)
+    elif a.camera: os.environ.pop('WIVRN_SIM_LIVE', None)         # live pictures halve the rate of the camera pictures
     elif os.path.isdir(STATE+'/live'): os.environ.setdefault('WIVRN_SIM_LIVE', STATE+'/live')
     if a.record:
         f = os.path.join(a.videos, time.strftime('%Y-%m-%d-%H%M%S')); os.makedirs(f); os.environ['WIVRN_SIM_RECORD'] = f; print('videos:', f)
