@@ -461,3 +461,18 @@ index 5bc5d81f..0f1484e3 100644
  	                                                      XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
  	                                                      XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT)) == 0) {
  		return oxr_error(log, XR_ERROR_LAYER_INVALID,
+diff --git a/src/xrt/targets/common/target_builder_remote.c b/src/xrt/targets/common/target_builder_remote.c
+index 4b84ce14..069d7c06 100644
+--- a/src/xrt/targets/common/target_builder_remote.c
++++ b/src/xrt/targets/common/target_builder_remote.c
+@@ -59,8 +59,8 @@ remote_builder_setup_space_overseer(struct b_space_overseer *bso, struct xrt_sys
+ 	// Unreference now
+ 	xrt_space_reference(&offset, NULL);
+ 
+-	// Set root as stage space.
+-	xrt_space_reference(&xso->semantic.stage, root);
++	// Stage starts at root, but is a space of its own: the offset of root can not be changed, that of stage can.
++	b_space_overseer_create_null_space(bso, root, &xso->semantic.stage);
+ 
+ 	// Local 1.6 meters up.
+ 	struct xrt_pose local_offset = {XRT_QUAT_IDENTITY, {0.0f, 1.6f, 0.0f}};

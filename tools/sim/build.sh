@@ -33,5 +33,5 @@ if [ ! -f "$out/client/build.ninja" ]; then
         -DWIVRN_BUILD_SIM=ON -DWIVRN_BUILD_CLIENT=ON -DWIVRN_BUILD_SERVER=OFF -DWIVRN_BUILD_SERVER_LIBRARY=OFF \
         -DWIVRN_BUILD_WIVRNCTL=OFF -DWIVRN_USE_SYSTEM_BOOST=OFF -DWIVRN_USE_V4L2=OFF
 fi
-nice -n 19 ninja -C "$out/monado-build" -j "$jobs" monado-service openxr_monado
+nice -n 19 ninja -C "$out/monado-build" -j "$jobs" monado-service openxr_monado monado
 nice -n 19 ninja -C "$out/client" -j "$jobs" wivrn fake_server
