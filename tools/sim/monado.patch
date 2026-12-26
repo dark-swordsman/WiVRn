@@ -1,0 +1,343 @@
+diff --git a/src/xrt/auxiliary/render/render_gfx.c b/src/xrt/auxiliary/render/render_gfx.c
+index 7d4da2db..18d20ae5 100644
+--- a/src/xrt/auxiliary/render/render_gfx.c
++++ b/src/xrt/auxiliary/render/render_gfx.c
+@@ -411,8 +411,8 @@ create_layer_pipeline(struct vk_bundle *vk,
+ 	    .srcColorBlendFactor = src_blend_factor,
+ 	    .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+ 	    .colorBlendOp = VK_BLEND_OP_ADD,
+-	    .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+-	    .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
++	    .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
++	    .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+ 	    .alphaBlendOp = VK_BLEND_OP_ADD,
+ 	};
+ 
+diff --git a/src/xrt/auxiliary/render/shaders/mesh.frag b/src/xrt/auxiliary/render/shaders/mesh.frag
+index 242c6d56..e6974bd5 100644
+--- a/src/xrt/auxiliary/render/shaders/mesh.frag
++++ b/src/xrt/auxiliary/render/shaders/mesh.frag
+@@ -24,5 +24,5 @@ void main()
+ 	float g = texture(tex_sampler, in_guv).y;
+ 	float b = texture(tex_sampler, in_buv).z;
+ 
+-	out_color = vec4(r, g, b, 1.0);
++	out_color = vec4(r, g, b, texture(tex_sampler, in_guv).a);
+ }
+diff --git a/src/xrt/compositor/main/comp_renderer.c b/src/xrt/compositor/main/comp_renderer.c
+index 9250e05f..1d246746 100644
+--- a/src/xrt/compositor/main/comp_renderer.c
++++ b/src/xrt/compositor/main/comp_renderer.c
+@@ -711,6 +711,16 @@ requires_present_acquire_wait(struct comp_renderer *r)
+ 	return true;
+ }
+ 
++// Simulated headset, see comp_window_debug_image.c
++extern struct sim_capture
++{
++	uint32_t magic, width, height;
++	uint32_t want, done, pad;
++	int64_t time_ns;
++	struct xrt_pose poses[2];
++	struct xrt_fov fovs[2];
++} sim_view;
++
+ static XRT_CHECK_RESULT VkResult
+ renderer_submit_queue(struct comp_renderer *r, VkCommandBuffer cmd, VkPipelineStageFlags pipeline_stage_flag)
+ {
+@@ -984,6 +994,11 @@ dispatch_graphics(struct comp_renderer *r,
+ 	    eye_poses,                 //
+ 	    render->r->view_count);    //
+ 
++	for (uint32_t i = 0; i < 2 && i < render->r->view_count; i++) {
++		sim_view.poses[i] = world_poses_scanout_begin[i];
++		sim_view.fovs[i] = fovs[i];
++	}
++
+ 	// Does everything.
+ 	chl_frame_state_gfx_default_pipeline( //
+ 	    frame_state,                      //
+@@ -1128,7 +1143,7 @@ comp_renderer_draw(struct comp_renderer *r)
+ 	const uint32_t view_count = c->nr.view_count;
+ 	enum comp_target_fov_source fov_source = COMP_TARGET_FOV_SOURCE_DISTORTION;
+ 
+-	bool fast_path = c->base.frame_params.one_projection_layer_fast_path;
++	bool fast_path = false; // Simulated headset: it ignores alpha
+ 	bool do_timewarp = !c->debug.atw_off;
+ 
+ 	// Consistency check.
+diff --git a/src/xrt/compositor/main/comp_settings.c b/src/xrt/compositor/main/comp_settings.c
+index 22e25808..30f2fb81 100644
+--- a/src/xrt/compositor/main/comp_settings.c
++++ b/src/xrt/compositor/main/comp_settings.c
+@@ -175,6 +175,9 @@ comp_settings_init(struct comp_settings *s, struct xrt_device *xdev)
+ 	s->viewport_scale = debug_get_num_option_scale_percentage() / 100.0;
+ 
+ 
++	// Simulated headset: no window
++	s->target_identifier = "debug_image";
++
+ 	s->nvidia_display = debug_get_option_nvidia_display();
+ 	if (debug_get_bool_option_force_nvidia()) {
+ 		s->target_identifier = "x11_direct_nvidia";
+diff --git a/src/xrt/compositor/main/comp_window_debug_image.c b/src/xrt/compositor/main/comp_window_debug_image.c
+index 6a12c84e..9096c2d5 100644
+--- a/src/xrt/compositor/main/comp_window_debug_image.c
++++ b/src/xrt/compositor/main/comp_window_debug_image.c
+@@ -13,6 +13,34 @@
+ #include "util/u_pretty_print.h"
+ 
+ #include "main/comp_window.h"
++#include "vk/vk_cmd_pool.h"
++
++#include <fcntl.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++
++/*
++ *
++ * Simulated headset: hands pictures to another program through a shared file, $SIM_CAPTURE.
++ * It raises "want", the next picture is copied and "done" is set to the same number.
++ *
++ */
++
++struct sim_capture
++{
++	uint32_t magic, width, height;
++	uint32_t want, done, pad;
++	int64_t time_ns;
++	// Where the eyes were for this picture, filled in by the renderer
++	struct xrt_pose poses[2];
++	struct xrt_fov fovs[2];
++};
++#define SIM_PIXELS_OFFSET 4096
++
++struct sim_capture sim_view; // see comp_renderer.c
+ 
+ 
+ /*
+@@ -41,6 +69,12 @@ struct debug_image_target
+ 	//! Compositor frame pacing helper.
+ 	struct u_pacing_compositor *upc;
+ 
++	struct sim_capture *sim;
++	size_t sim_size;
++	VkBuffer sim_buffer;
++	VkDeviceMemory sim_memory;
++	struct vk_cmd_pool sim_pool;
++
+ 	// So we know we can free Vulkan resources safely.
+ 	bool has_init_vulkan;
+ };
+@@ -198,6 +232,84 @@ target_acquire(struct comp_target *ct, uint32_t *out_index)
+ 	return VK_SUCCESS;
+ }
+ 
++static void
++sim_capture_setup(struct debug_image_target *dit)
++{
++	struct vk_bundle *vk = &dit->base.c->base.vk;
++	const char *path = getenv("SIM_CAPTURE");
++	if (path == NULL || dit->sim != NULL) {
++		return;
++	}
++	size_t pixels = (size_t)dit->base.width * dit->base.height * 4;
++	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
++	if (fd < 0 || ftruncate(fd, SIM_PIXELS_OFFSET + pixels) != 0) {
++		U_LOG_E("Can't open %s", path);
++		return;
++	}
++	void *ptr = mmap(NULL, SIM_PIXELS_OFFSET + pixels, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	close(fd);
++	if (ptr == MAP_FAILED) {
++		return;
++	}
++	VkMemoryPropertyFlags props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++	                              VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++	if (!vk_buffer_init(vk, pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, &dit->sim_buffer, &dit->sim_memory) ||
++	    vk_cmd_pool_init(vk, &dit->sim_pool, 0) != VK_SUCCESS) {
++		U_LOG_E("Can't create the capture buffer");
++		munmap(ptr, SIM_PIXELS_OFFSET + pixels);
++		return;
++	}
++	dit->sim = ptr;
++	dit->sim_size = SIM_PIXELS_OFFSET + pixels;
++	dit->sim->width = dit->base.width;
++	dit->sim->height = dit->base.height;
++	__atomic_store_n(&dit->sim->magic, 0x314d4953, __ATOMIC_RELEASE);
++}
++
++static void
++sim_capture_frame(struct debug_image_target *dit, uint32_t index, int64_t time_ns)
++{
++	struct vk_bundle *vk = &dit->base.c->base.vk;
++	sim_capture_setup(dit);
++	if (dit->sim == NULL) {
++		return;
++	}
++	uint32_t want = __atomic_load_n(&dit->sim->want, __ATOMIC_ACQUIRE);
++	if (want == dit->sim->done) {
++		return;
++	}
++
++	VkImage image = dit->images[index].handle;
++	VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++	VkCommandBuffer cmd;
++	vk_cmd_pool_lock(&dit->sim_pool);
++	VkResult ret = vk_cmd_pool_create_and_begin_cmd_buffer_locked(vk, &dit->sim_pool, 0, &cmd);
++	if (ret == VK_SUCCESS) {
++		vk_cmd_image_barrier_gpu_locked(vk, cmd, image, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
++		                                dit->base.final_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, range);
++		VkBufferImageCopy copy = {
++		    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++		    .imageExtent = {dit->base.width, dit->base.height, 1},
++		};
++		vk->vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dit->sim_buffer, 1, &copy);
++		ret = vk_cmd_pool_end_submit_wait_and_free_cmd_buffer_locked(vk, &dit->sim_pool, cmd);
++	}
++	vk_cmd_pool_unlock(&dit->sim_pool);
++
++	size_t pixels = dit->sim_size - SIM_PIXELS_OFFSET;
++	void *ptr = NULL;
++	if (ret != VK_SUCCESS || vk->vkMapMemory(vk->device, dit->sim_memory, 0, pixels, 0, &ptr) != VK_SUCCESS) {
++		U_LOG_E("Capture failed");
++		return;
++	}
++	memcpy((uint8_t *)dit->sim + SIM_PIXELS_OFFSET, ptr, pixels);
++	vk->vkUnmapMemory(vk->device, dit->sim_memory);
++	memcpy(dit->sim->poses, sim_view.poses, sizeof(sim_view.poses));
++	memcpy(dit->sim->fovs, sim_view.fovs, sizeof(sim_view.fovs));
++	dit->sim->time_ns = time_ns;
++	__atomic_store_n(&dit->sim->done, want, __ATOMIC_RELEASE);
++}
++
+ static VkResult
+ target_present(struct comp_target *ct,
+                struct vk_bundle_queue *present_queue,
+@@ -214,6 +326,8 @@ target_present(struct comp_target *ct,
+ 
+ 	assert(index == dit->index);
+ 
++	sim_capture_frame(dit, index, desired_present_time_ns);
++
+ 	comp_scratch_single_images_done(&dit->target);
+ 
+ 	// For error checking.
+diff --git a/src/xrt/compositor/multi/comp_multi_compositor.c b/src/xrt/compositor/multi/comp_multi_compositor.c
+index b542b606..5006e944 100644
+--- a/src/xrt/compositor/multi/comp_multi_compositor.c
++++ b/src/xrt/compositor/multi/comp_multi_compositor.c
+@@ -775,6 +775,31 @@ multi_compositor_layer_equirect2(struct xrt_compositor *xc,
+ 	return XRT_SUCCESS;
+ }
+ 
++// Simulated headset: nothing to draw. The capture keeps the alpha, so what is see-through stays visible there.
++static xrt_result_t
++multi_compositor_layer_passthrough(struct xrt_compositor *xc, struct xrt_device *xdev, const struct xrt_layer_data *data)
++{
++	return XRT_SUCCESS;
++}
++
++static xrt_result_t
++multi_compositor_create_passthrough(struct xrt_compositor *xc, const struct xrt_passthrough_create_info *info)
++{
++	return XRT_SUCCESS;
++}
++
++static xrt_result_t
++multi_compositor_create_passthrough_layer(struct xrt_compositor *xc, const struct xrt_passthrough_layer_create_info *info)
++{
++	return XRT_SUCCESS;
++}
++
++static xrt_result_t
++multi_compositor_destroy_passthrough(struct xrt_compositor *xc)
++{
++	return XRT_SUCCESS;
++}
++
+ static xrt_result_t
+ multi_compositor_layer_commit(struct xrt_compositor *xc, xrt_graphics_sync_handle_t sync_handle)
+ {
+@@ -1001,6 +1026,10 @@ multi_compositor_create(struct multi_system_compositor *msc,
+ 	mc->base.base.layer_cylinder = multi_compositor_layer_cylinder;
+ 	mc->base.base.layer_equirect1 = multi_compositor_layer_equirect1;
+ 	mc->base.base.layer_equirect2 = multi_compositor_layer_equirect2;
++	mc->base.base.layer_passthrough = multi_compositor_layer_passthrough;
++	mc->base.base.create_passthrough = multi_compositor_create_passthrough;
++	mc->base.base.create_passthrough_layer = multi_compositor_create_passthrough_layer;
++	mc->base.base.destroy_passthrough = multi_compositor_destroy_passthrough;
+ 	mc->base.base.layer_commit = multi_compositor_layer_commit;
+ 	mc->base.base.layer_commit_with_semaphore = multi_compositor_layer_commit_with_semaphore;
+ 	mc->base.base.destroy = multi_compositor_destroy;
+diff --git a/src/xrt/compositor/util/comp_render_gfx.c b/src/xrt/compositor/util/comp_render_gfx.c
+index 5351b141..f303130d 100644
+--- a/src/xrt/compositor/util/comp_render_gfx.c
++++ b/src/xrt/compositor/util/comp_render_gfx.c
+@@ -117,7 +117,7 @@ static const VkClearColorValue background_color_idle = {
+ };
+ 
+ static const VkClearColorValue background_color_active = {
+-    .float32 = {0.0f, 0.0f, 0.0f, 1.0f},
++    .float32 = {0.0f, 0.0f, 0.0f, 0.0f},
+ };
+ 
+ 
+diff --git a/src/xrt/drivers/remote/r_hmd.c b/src/xrt/drivers/remote/r_hmd.c
+index 8b17013c..c7960d3a 100644
+--- a/src/xrt/drivers/remote/r_hmd.c
++++ b/src/xrt/drivers/remote/r_hmd.c
+@@ -21,6 +21,7 @@
+ #include "math/m_mathinclude.h"
+ 
+ #include <stdio.h>
++#include <stdlib.h>
+ 
+ 
+ /*
+@@ -171,6 +172,16 @@ r_hmd_create(struct r_hub *r)
+ 		return NULL;
+ 	}
+ 
++	// Simulated headset: the compositor uses this field of view. Left eye, in radians: left, right, up, down
++	const char *fov = getenv("SIM_FOV");
++	struct xrt_fov *f = rh->base.hmd->distortion.fov;
++	if (fov != NULL && sscanf(fov, "%f %f %f %f", &f[0].angle_left, &f[0].angle_right, &f[0].angle_up,
++	                          &f[0].angle_down) == 4) {
++		f[1] = f[0];
++		f[1].angle_left = -f[0].angle_right;
++		f[1].angle_right = -f[0].angle_left;
++	}
++
+ 	// Distortion information, fills in xdev->compute_distortion().
+ 	u_distortion_mesh_set_none(&rh->base);
+ 
+diff --git a/src/xrt/state_trackers/oxr/oxr_api_passthrough.c b/src/xrt/state_trackers/oxr/oxr_api_passthrough.c
+index cfd6d658..ac1cd753 100644
+--- a/src/xrt/state_trackers/oxr/oxr_api_passthrough.c
++++ b/src/xrt/state_trackers/oxr/oxr_api_passthrough.c
+@@ -17,7 +17,7 @@
+ #include "oxr_api_funcs.h"
+ #include "oxr_api_verify.h"
+ #include "oxr_chain.h"
+-#include "oxr_subaction.h"
++#include "actions/oxr_subaction.h"
+ 
+ #include <stdio.h>
+ 
+diff --git a/src/xrt/state_trackers/oxr/oxr_passthrough.c b/src/xrt/state_trackers/oxr/oxr_passthrough.c
+index e49b7d25..e8570edf 100644
+--- a/src/xrt/state_trackers/oxr/oxr_passthrough.c
++++ b/src/xrt/state_trackers/oxr/oxr_passthrough.c
+@@ -15,7 +15,7 @@
+ #include "oxr_objects.h"
+ #include "oxr_logger.h"
+ #include "oxr_handle_base.h"
+-#include "oxr_input_transform.h"
++#include "actions/oxr_input_transform.h"
+ #include "oxr_chain.h"
+ #include "oxr_pretty_print.h"
+ 

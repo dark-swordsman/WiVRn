@@ -356,6 +356,10 @@ imgui_context::imgui_context(
 	for (const auto & i: controllers_)
 		controllers.emplace_back(i, controller_state{});
 
+#ifdef WIVRN_SIM
+	context->TestEngineHookItems = true; // see tools/sim/ui_labels.cpp
+#endif
+
 	io.IniFilename = nullptr;
 
 	for (command_buffer & cb: command_buffers)

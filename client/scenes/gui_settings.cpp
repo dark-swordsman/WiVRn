@@ -32,6 +32,7 @@
 #include "render/ui_theme.h"
 #include "render/ui_widgets.h"
 #include "utils/i18n.h"
+#include "utils/pc_property.h"
 #include "xr/instance.h"
 #include "xr/session.h"
 #include "xr/system.h"
@@ -49,10 +50,6 @@
 #include <string>
 #include <tuple>
 #include <vector>
-
-#ifdef __ANDROID__
-#include <sys/system_properties.h>
-#endif
 
 namespace ui = wivrn::ui;
 
@@ -912,14 +909,11 @@ void settings_passthrough_box(const settings_context & ctx)
 // The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds
 std::optional<std::string> pc_recorder_status()
 {
-#ifdef __ANDROID__
-	char value[PROP_VALUE_MAX]{};
-	__system_property_get("debug.roomscan", value);
+	const std::string value = pc_property("debug.roomscan");
 	char * text = nullptr;
-	const long long when = strtoll(value, &text, 10);
-	if (text != value and *text == ' ' and std::abs((long long)time(nullptr) - when) < 20)
+	const long long when = strtoll(value.c_str(), &text, 10);
+	if (text != value.c_str() and *text == ' ' and std::abs((long long)time(nullptr) - when) < 20)
 		return text + 1;
-#endif
 	return std::nullopt;
 }
 

@@ -38,6 +38,7 @@
 #include "spdlog/spdlog.h"
 #include "utils/i18n.h"
 #include "utils/named_thread.h"
+#include "utils/pc_property.h"
 #include "utils/ranges.h"
 #include "wivrn_packets.h"
 #include <algorithm>
@@ -50,9 +51,6 @@
 
 #include "wivrn_config.h"
 
-#ifdef __ANDROID__
-#include <sys/system_properties.h>
-#endif
 #if WIVRN_FEATURE_RENDERDOC
 #include "vk/renderdoc.h"
 #endif
@@ -1358,16 +1356,14 @@ void scenes::stream::log_box() const
 
 void scenes::stream::check_found_room()
 {
-#ifdef __ANDROID__
 	if (pending_room == 0)
 		return;
 
 	// "<number> <x> <y> <z> <yaw> <width> <depth>", written over adb by the recorder on the PC
-	char value[PROP_VALUE_MAX]{};
-	__system_property_get("debug.roomscan.box", value);
+	const std::string value = pc_property("debug.roomscan.box");
 	long long id = 0;
 	passthrough_box box = application::get_config().box;
-	if (sscanf(value, "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
+	if (sscanf(value.c_str(), "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
 		return;
 	pending_room = 0;
 
@@ -1393,7 +1389,6 @@ void scenes::stream::check_found_room()
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
-#endif
 }
 
 bool scenes::stream::update_scan(XrTime now)

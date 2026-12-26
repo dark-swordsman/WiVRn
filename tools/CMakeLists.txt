@@ -5,3 +5,12 @@ endif()
 if (WIVRN_BUILD_WIVRNCTL)
 	add_subdirectory(wivrnctl)
 endif()
+
+if (WIVRN_BUILD_SIM)
+	add_executable(fake_server sim/fake_server.cpp)
+	target_link_libraries(fake_server wivrn-common glm::glm)
+
+	# Menu labels and positions for the test runner
+	target_compile_definitions(wivrn-imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE WIVRN_SIM)
+	target_sources(wivrn PRIVATE sim/ui_labels.cpp)
+endif()

@@ -71,6 +71,13 @@ vk::raii::Sampler make_sampler(
 
 namespace wivrn
 {
+#ifdef WIVRN_SIM
+// Simulated headset: RGBA, because the NVIDIA driver crashes on the shader with a YCbCr sampler
+static constexpr bool rgba = true;
+#else
+static constexpr bool rgba = false;
+#endif
+
 raw_decoder::raw_decoder(
         vk::raii::Device & device,
         vk::raii::PhysicalDevice & physical_device,
@@ -80,7 +87,7 @@ raw_decoder::raw_decoder(
         std::weak_ptr<scenes::stream> scene,
         shard_accumulator * accumulator) :
         device(device),
-        ycbcr_conversion(stream_index == 2 ? nullptr : vk::raii::SamplerYcbcrConversion(device, {
+        ycbcr_conversion(stream_index == 2 or rgba ? nullptr : vk::raii::SamplerYcbcrConversion(device, {
                                                                                                         .format = vk::Format::eG8B8R82Plane420Unorm,
                                                                                                         .ycbcrModel = vk::SamplerYcbcrModelConversion::eYcbcr709,
                                                                                                         .ycbcrRange = vk::SamplerYcbcrRange::eItuFull,
@@ -111,8 +118,8 @@ raw_decoder::raw_decoder(
 	{
 		case 0: // colour left
 		case 1: // colour right
-			buffer_size += buffer_size / 2;
-			format = vk::Format::eG8B8R82Plane420Unorm;
+			buffer_size = rgba ? buffer_size * 4 : buffer_size + buffer_size / 2;
+			format = rgba ? vk::Format::eR8G8B8A8Srgb : vk::Format::eG8B8R82Plane420Unorm;
 			break;
 		case 2: // alpha (monochrome)
 			format = vk::Format::eR8Unorm;
@@ -254,7 +261,7 @@ void raw_decoder::frame_completed(
 	std::array regions{
 	        vk::BufferImageCopy{
 	                .imageSubresource = {
-	                        .aspectMask = vk::ImageAspectFlagBits::ePlane0,
+	                        .aspectMask = rgba ? vk::ImageAspectFlagBits::eColor : vk::ImageAspectFlagBits::ePlane0,
 	                        .layerCount = 1,
 	                },
 	                .imageExtent = {
@@ -281,7 +288,7 @@ void raw_decoder::frame_completed(
 	        input[0],
 	        item->image,
 	        item->current_layout,
-	        stream_index < 2 ? 2 : 1,
+	        stream_index < 2 and not rgba ? 2 : 1,
 	        regions.data());
 
 	vk::ImageMemoryBarrier barrier{
