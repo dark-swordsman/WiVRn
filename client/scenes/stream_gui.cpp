@@ -723,7 +723,7 @@ void scenes::stream::gui_check_points(bool ok, std::optional<glm::vec3> tip)
 	if (const float away = place ? glm::distance(*place, *tip) : 0; away > 0.3f and t.confirm != t.point)
 	{
 		t.confirm = t.point;
-		t.message = fmt::format("Not saved: that is {:.0f} cm from point {}. Choose another number, or press A again to save it anyway", away * 100, t.point);
+		t.message = fmt::format("Not saved: that is {:.0f} cm from point {}.\nChoose another number, or press A again to save it anyway", away * 100, t.point);
 		buzz(1, 400'000'000);
 		return;
 	}

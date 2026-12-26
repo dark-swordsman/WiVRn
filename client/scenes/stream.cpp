@@ -1376,7 +1376,7 @@ void scenes::stream::update_auto_find(XrTime now)
 			break;
 		case auto_find::action::suggest:
 			spdlog::info("The coordinates may have moved, suggesting to find the room");
-			show_toast(_("Your room may have moved. To find it again, press both thumbsticks and choose \"Find my room\""), true);
+			show_toast(_("Your room may have moved.\nTo find it again, press both thumbsticks and choose \"Find my room\""), true);
 			// Open the window on the right page
 			current_settings_page = settings_page::passthrough_box;
 			stored_gui_status = stream_tab::settings;
@@ -1516,7 +1516,7 @@ void scenes::stream::check_found_room()
 		if (unsure.empty())
 			show_toast(_("Room found, the boxes are back in place"));
 		else
-			show_toast(fmt::format(_F("Room found. Check the place of \"{}\": it was marked before the room was known"), unsure[0]), true);
+			show_toast(fmt::format(_F("Room found. Check the place of \"{}\":\nit was marked before the room was known"), unsure[0]), true);
 	}
 	finder.found();
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
