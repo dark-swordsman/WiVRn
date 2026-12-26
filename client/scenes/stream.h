@@ -224,6 +224,10 @@ private:
 		bool cancel_held = true;
 		bool ok_held = true;
 		bool find = false; // short recording, to find the saved room
+		bool automatic = false; // started without the user asking
+		bool jumped = false; // the headset moved its coordinates during the recording
+		uint32_t stage_changes = 0;
+		stream_tab back = stream_tab::settings; // where to go afterwards
 		bool fov_logged = false;
 		bool painting = false;
 		uint32_t frame = 0; // drawn in the picture, so the PC knows which head position belongs to it
@@ -232,6 +236,7 @@ private:
 	std::optional<scan_paint> paint;
 	// Identifies the last "Find my room": the PC answers with this number and the position of the box
 	int64_t pending_room = 0;
+	uint32_t pending_stage = 0; // stage_changes at that time: an answer in older coordinates is worthless
 
 	// Tools that use the right controller while the room is visible. Also use stream_tab::foveation_settings
 	struct room_tool
@@ -258,6 +263,9 @@ private:
 	void log_box() const;
 	void check_found_room();
 	void cancel_scan();
+	void start_scan(bool find, bool automatic);
+	void update_auto_find(XrTime predicted_display_time);
+	void show_toast(std::string text, bool longer = false);
 	// Returns false when nothing must be drawn, to keep the picture clean
 	bool update_scan(XrTime predicted_display_time);
 

@@ -86,6 +86,8 @@ public:
 	// passthrough box, the geometry is in stage space
 	bool box_enabled = false;
 	passthrough_box box;
+	// look for the saved room when the stream starts, and suggest it when the coordinates moved
+	bool find_room_auto = true;
 	// frames per second used for the scan
 	uint32_t scan_rate = 10;
 	// the pictures are shrunk this many times per side

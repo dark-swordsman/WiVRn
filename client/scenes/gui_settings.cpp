@@ -881,6 +881,27 @@ void settings_passthrough_box(const settings_context & ctx)
 	        .on_click = ctx.enter_box_marking,
 	});
 
+	const auto status = pc_recorder_status();
+	list.push_back({
+	        .id = "##box_find",
+	        .label = _("Find my room"),
+	        .description = _("Moves the box back to the piano when it is in the wrong place. Look around until the controllers buzz. Needs a saved room and the recorder on the PC."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Find"),
+	        .on_click = [&ctx] { ctx.start_scan_recording(true); },
+	        .enabled = [&status] { return status.has_value(); },
+	        .disabled_tooltip = _("The recorder on the PC is not running."),
+	});
+	list.push_back({
+	        .id = "##box_find_auto",
+	        .label = _("Find my room automatically"),
+	        .description = _("Looks for the saved room once when the first stream starts, and tells you when it may have moved later on."),
+	        .ui = ui_kind::toggle,
+	        .get_bool = [&config] { return config.find_room_auto; },
+	        .set_bool = [&config](bool v) { config.find_room_auto = v; config.save(); },
+	        .default_bool = default_config.find_room_auto,
+	});
+
 	const auto margin = [&](const char * id, std::string label, std::string description, float passthrough_box::* member, int min, int max) {
 		list.push_back({
 		        .id = id,

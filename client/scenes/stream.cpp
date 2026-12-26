@@ -29,6 +29,8 @@
 #define GLM_FORCE_RADIANS
 
 #include "stream.h"
+#include "auto_find.h"
+#include "stage_changes.h"
 
 #include "application.h"
 #include "audio/audio.h"
@@ -459,9 +461,13 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 	return self;
 }
 
+// Kept between streams: the room only has to be found once as long as the app runs
+static auto_find finder;
+
 void scenes::stream::on_focused()
 {
 	gui_status_last_change = instance.now();
+	finder.restart();
 
 	const auto & profile = application::get_hmd_traits().controller_profile;
 	input.emplace(
@@ -1325,6 +1331,54 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	query_pool_filled = true;
 }
 
+void scenes::stream::show_toast(std::string text, bool longer)
+{
+	gui_toast.lock()->emplace(std::move(text), longer);
+	gui_status_last_change = instance.now();
+}
+
+void scenes::stream::start_scan(bool find, bool automatic)
+{
+	scan = scan_recording{.find = find, .automatic = automatic, .stage_changes = stage_changes, .back = automatic ? gui_status : stream_tab::settings};
+	next_gui_status = stream_tab::foveation_settings;
+}
+
+void scenes::stream::update_auto_find(XrTime now)
+{
+	const auto & config = application::get_config();
+	const bool idle = state_ == state::streaming and not scan and not tool and not marking and
+	                  not is_gui_interactable() and gui_status != stream_tab::foveation_settings and next_gui_status == gui_status and
+	                  application::get_session_state() == XR_SESSION_STATE_FOCUSED and
+	                  system.passthrough_supported() != xr::passthrough_type::none;
+	auto_find::input in{
+	        .now = now * 1e-9,
+	        .enabled = config.find_room_auto,
+	        .idle = idle,
+	        .pc = auto_find::pc_state::parse(pc_property("debug.roomscan.state"), time(nullptr)),
+	        .pid = getpid(),
+	        .stage_changes = stage_changes,
+	};
+	if (auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now))
+		in.head = head->first;
+
+	switch (finder.update(in))
+	{
+		case auto_find::action::none:
+			break;
+		case auto_find::action::find:
+			spdlog::info("Looking for the saved room");
+			start_scan(true, true);
+			break;
+		case auto_find::action::suggest:
+			spdlog::info("The coordinates may have moved, suggesting to find the room");
+			show_toast(_("Your room may have moved. To find it again, press both thumbsticks and choose \"Find my room\""), true);
+			// Open the window on the right page
+			current_settings_page = settings_page::passthrough_box;
+			stored_gui_status = stream_tab::settings;
+			break;
+	}
+}
+
 static int64_t boot_clock_offset()
 {
 	timespec mono{}, boot{};
@@ -1366,6 +1420,11 @@ void scenes::stream::check_found_room()
 	if (sscanf(value.c_str(), "%lld %f %f %f %f %f %f", &id, &box.origin.x, &box.origin.y, &box.origin.z, &box.yaw, &box.width, &box.depth) != 7 or id != pending_room)
 		return;
 	pending_room = 0;
+	if (pending_stage != stage_changes)
+	{
+		spdlog::warn("Ignored the place of the room: the coordinates have changed since");
+		return;
+	}
 
 	const float sum = box.origin.x + box.origin.y + box.origin.z + box.yaw + box.width + box.depth;
 	if (not std::isfinite(sum) or not box.valid() or glm::length(box.origin) > 50 or box.width > 5 or box.depth > 5)
@@ -1381,11 +1440,12 @@ void scenes::stream::check_found_room()
 	if (scan)
 	{
 		spdlog::info("scanrec stop");
-		scan.reset();
 		// Close the menu: nothing is under the pointer when the trigger is pressed next
-		next_gui_status = stream_tab::hidden;
-		gui_toast.lock()->emplace("Room found, the box is back in place", false);
+		next_gui_status = scan->automatic ? scan->back : stream_tab::hidden;
+		scan.reset();
+		show_toast(_("Room found, the box is back in place"));
 	}
+	finder.found();
 	spdlog::info("Room found, box moved to ({}, {}, {}), yaw {}", box.origin.x, box.origin.y, box.origin.z, box.yaw);
 	application::haptic_start(get_action("left_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
 	application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 150'000'000, 0, 1);
@@ -1401,22 +1461,38 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->find ? 60 : 3600; // a recording ends when A is pressed
+		const int64_t seconds = scan->automatic ? 20 : scan->find ? 60 : 3600; // a recording ends when A is pressed
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();
 		log_box();
 		spdlog::info("scanheight {:.4f}", config.get_height_offset()); // again, the recorder may have started later than the stream
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
+		pending_stage = stage_changes;
 		// Times are on the boot clock, like the frame times of the screen recording
 		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	const auto after = scan->back;
+	if (scan->stage_changes != stage_changes)
+	{
+		scan->stage_changes = stage_changes;
+		scan->jumped = true;
+		if (scan->find)
+		{
+			// Half of the pictures are in the old coordinates. auto_find suggests to try again
+			cancel_scan();
+			pending_room = 0;
+			next_gui_status = after;
+			return false;
+		}
+	}
 	if (cancel_state and not scan->cancel_held)
 	{
 		cancel_scan();
-		next_gui_status = stream_tab::settings;
+		pending_room = 0;
+		next_gui_status = after;
 		return false;
 	}
 	scan->cancel_held = cancel_state;
@@ -1428,9 +1504,13 @@ bool scenes::stream::update_scan(XrTime now)
 	if (now >= scan->end or stop)
 	{
 		spdlog::info("scanrec stop {}", now + boot_clock_offset());
+		if (scan->automatic)
+			show_toast(_("Your room was not found. \"Find my room\" in the WiVRn window tries again"));
+		else if (scan->jumped)
+			show_toast("The headset moved its coordinates during the recording: record again", true);
 		scan.reset();
 		buzz(1);
-		next_gui_status = stream_tab::settings;
+		next_gui_status = after;
 		return false;
 	}
 	if (now >= scan->begin and not scan->started)

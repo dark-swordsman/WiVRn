@@ -422,8 +422,7 @@ void scenes::stream::gui_settings(float)
 		        marking = box_marking{.box = application::get_config().box};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .start_scan_recording = [this](bool find) {
-		        scan = scan_recording{.find = find};
-		        next_gui_status = stream_tab::foveation_settings; },
+		        start_scan(find, false); },
 	        .check_points = [this] {
 		        tool = room_tool{.what = room_tool::kind::points, .box = application::get_config().box};
 		        next_gui_status = stream_tab::foveation_settings; },
@@ -867,6 +866,7 @@ void scenes::stream::gui_toasts()
 void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicted_display_period)
 {
 	check_found_room();
+	update_auto_find(predicted_display_time);
 
 	if (auto new_status = next_gui_status.load(); new_status != gui_status)
 	{
@@ -1165,12 +1165,12 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			if (scan)
 			{
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
-				ImGui::Text("Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
+				ImGui::Text(scan->find ? "Finding your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
 					ImGui::TextUnformatted("Look around until the controllers buzz");
 				else
 					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better. Press A when the whole room is done");
-				ImGui::TextUnformatted("Press B to cancel");
+				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");
 				ImGui::PopFont();
 			}
 			else if (tool)

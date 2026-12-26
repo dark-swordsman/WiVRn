@@ -355,6 +355,7 @@ const std::vector<config_field> & configuration::config_fields()
 	        box_field("box_below", [](passthrough_box & b) -> float & { return b.below; }),
 	        box_field("box_front", [](passthrough_box & b) -> float & { return b.front; }),
 	        box_field("box_sides", [](passthrough_box & b) -> float & { return b.sides; }),
+	        scalar("find_room_auto", &configuration::find_room_auto),
 	        scalar("scan_rate", &configuration::scan_rate),
 	        scalar("scan_size", &configuration::scan_size),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),

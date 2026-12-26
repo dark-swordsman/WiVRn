@@ -11,6 +11,7 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/passthrough_box.h` | Box geometry and shader values. Plain maths |
 | `tools/passthrough_box_test.cpp` | Test for it |
 | `client/scenes/scan_paint.*`, `client/shaders/scan_paint.glsl` | Paint on measured surfaces: receives and draws it |
+| `client/auto_find.h`, `tools/auto_find_test.cpp` | Decides when to look for the room without being asked, or to suggest it, and its test |
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
 | `client/utils/pc_property.h` | Reads the short messages from the PC |
 | `build-piano.sh`, `install-piano.sh` | Build and install the app |
@@ -34,6 +35,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 The app and `recorder.py` of [room-scan](https://github.com/dark-swordsman/room-scan) talk over adb:
 - App to PC, in the log: `scanrec start <seconds> <begin ns> <end ns> <fps> <scale> <scan|find>`, `scanrec stop [ns]`, `scanrec cancel`, `scanfov <left> <right> <up> <down>`, `scanpose ...` (17 values per frame, then the frame number), `scanpoint <n> <x> <y> <z>`, `scanview start`, `scanview stop`, `scanshift <turn> <x> <y> <z>`, `scanadjust <old x y z yaw> <new x y z yaw>`, `scanbox ...`, `scanroom save`, `scanspace changed <pose or nopose> <x y z> <quaternion>` when the headset moved its coordinates, `scanheight <metres>` when a stream starts and when the height setting changes.
 - PC to app, system properties: `debug.roomscan` = `<unix time> <status text>`, `debug.roomscan.box` = `<begin ns / 1000000> <x> <y> <z> <yaw> <width> <depth>`.
+- `debug.roomscan.state` = `<unix time> <saved room or -> <process id of the app that found it, or ->`, every 5 seconds. Without it, or without a saved room, nothing is searched automatically.
+- Automatic search (`auto_find.h`, setting `find_room_auto`, on by default): once per run of the app, 3 to 60 seconds after the first stream starts, for at most 20 seconds. Later the app only suggests it, when the headset changed its coordinates, the head position jumped, or tracking was lost for more than 3 seconds. Nothing moves without an answer from the PC, and an answer in older coordinates is ignored.
 - Paint: the app connects to `127.0.0.1:47600`, which adb forwards to the PC. The PC sends squares of 8 bytes: x, y, z in cm and a kind, as 16 bit numbers. Kind 0 to 3 is paint (6 cm squares) by quality, 4 a detail and 5 a surface of the saved room. **App and PC side must match:** up to piano10 the steps were 6 cm.
 - In the picture, while scanning: a black strip with 20 blue cells holding the frame number. Paint is pure blue, and the scanner reads only red. Strip layout: `scan_strip()` in the shader, `scan_code()` in `passthrough_box.h`, `code()` in `live.py`; change all three together.
 
