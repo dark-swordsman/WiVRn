@@ -53,7 +53,7 @@ def flaws(spec):
     return on
 TURN = [None]
 class Camera:
-    RATE = 30; GRAIN = 1.35, .95; GRAIN_SIZE = 1.35; OPTICS = .75; EXPOSURE = .0045; TONE = .10, 1.30, 1.6; JITTER = .0024; WARP = .0026      # grain: at black and at white, in levels of 255; sizes in pixels at half size; warp in radians
+    RATE = 30; GRAIN = 1.7, .9; GRAIN_SIZE = 1.35; OPTICS = .75; EXPOSURE = .0045; TONE = .10, 1.30, 1.6; JITTER = .0024; WARP = .0026      # grain: at black and at white, in levels of 255; sizes in pixels at half size; warp in radians
     def __init__(s, room, rays, lens, spec='clean', seed=1):
         from cupyx.scipy.ndimage import gaussian_filter, map_coordinates; s.blur, s.sample = gaussian_filter, map_coordinates
         s.room, s.rays, s.lens, s.on, s.seed = room, rays, lens, flaws(spec), seed; s.cp = cp = room.cp; s.number = -1; s.kept = {}; s.still = {}; s.h, s.w = rays[0].shape[:2]; room.texture = .1 if 'plain' in s.on else 1; r = np.random.default_rng(seed); s.waves = r.uniform(-1, 1, (6, 2)), r.uniform(1.5, 4, (6, 3))*r.choice([-1, 1], (6, 3)), r.uniform(0, 6.3, (6, 2)), r.uniform(.3, 1.2, 6)
