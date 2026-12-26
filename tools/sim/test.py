@@ -321,6 +321,15 @@ class Progress:
             os.makedirs(STATE+'/tests', exist_ok=True); path = f'{STATE}/tests/{os.path.basename(name)}'; f = open(f'{path}.new', 'w'); json.dump(dict(passed=s.passed, failed=s.failed, total=s.total, running=', '.join(s.now)), f); f.close(); os.replace(f'{path}.new', f'{path}.json')
         except OSError as e: print('no progress file:', e)
 
+@test
+def guard_scanned():
+    """the whole way: the real scanner records and saves the made-up room, and the app warns about its walls (needs room-scan with guard.py)"""
+    import room as R
+    if not (R.SCANNER/'guard.py').exists(): return print('  skipped: this room-scan has no guard.py')
+    h, room, screen, R = room_test(dict(BOX, room_guard=dict(dots=True, outline=True, outline_strength=.8))); pc = R.Pc(h); pc.start(); m, _ = start_scan(h); pc.wait('recording until'); time.sleep(3.2); look_around(h, 24, 1); k = pc.mark(); h.press('right', 'a'); pc.wait('recorded', k, 90); h.wait('to settings', m); h.move(1, head=(0, 1.6, 0), look=(0, 0)); h.show('Save', (900, 600)); k = pc.mark(); h.click('Save'); pc.wait('room saved', k, 90)
+    v = h.wait(r'Floor plan of (\S+): (\d+) dots, (\d+) lines, (\d+) suggestions', m, 60); check(int(v[2]) > 1000 and int(v[3]) > 20, f'the floor plan came: {v[0]}'); h.menu(); red = lambda p: float(((p.eye(0)[..., 0].astype(int)-p.eye(0)[..., 1:3].max(-1)) > 60).mean()*100)
+    wall = float(room.size[0][2]) if hasattr(room, 'size') and np.ndim(room.size) == 2 else -2.4; print('  the wall is at', wall); h.move(1, head=(-.5, 1.5, wall+1.2), left=(-.6, 1, wall+1.3), right=(-.4, 1, wall+1.3)); time.sleep(1); far = red(save(h, 'scanned-far')); h.move(1, head=(-.5, 1.5, wall+.4), left=(-.6, 1, wall+.5), right=(-.4, 1, wall+.5)); time.sleep(1); close = red(save(h, 'scanned-near')); check(close > .5 and far < close/4, f'red in {close:.1f} % of the picture near the wall, {far:.1f} % at 1.2 m')
+
 def run(name):
     """one test, in this process"""
     try:
