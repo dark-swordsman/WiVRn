@@ -143,18 +143,18 @@ class Screen:
         return t0, pose
     def picture(s):
         """one picture in black and white, as numbers from 0 to 255 for each colour: the app adds blue"""
-        cp = s.room.cp; T_=time.time(); p = s.capture.picture(ahead=True); s.tt=getattr(s,'tt',[]); a_=time.time(); n = s.strip(p); out = []
+        cp = s.room.cp; p = s.capture.picture(ahead=True); n = s.strip(p); out = []
         if n in s.poses: s.off.append(np.linalg.norm(s.poses[n][1][0][4:]-p.poses[0][4:]))
         for e in (0, 1):
             t, pose = s.at(e, n, p); g = s.eye(e, t, pose)[..., None]; r = s.rays[e]; a = cp.asarray(p.eye(e), 'f4')/255; h, w = a.shape[:2]; l, R, u, d = np.tan(p.fovs[e]); z = cp.maximum(-r[..., 2], 1e-3)
             x, y = (r[..., 0]/z-l)/(R-l)*w-.5, (r[..., 1]/z-u)/(d-u)*h-.5; inside = (x > 0)&(y > 0)&(x < w-1)&(y < h-1)&(r[..., 2] < 0); xi, yi = cp.clip(x, 0, w-2).astype(int), cp.clip(y, 0, h-2).astype(int); fx, fy = cp.clip(x-xi, 0, 1)[..., None], cp.clip(y-yi, 0, 1)[..., None]
             v = (a[yi, xi]*(1-fx)+a[yi, xi+1]*fx)*(1-fy)+(a[yi+1, xi]*(1-fx)+a[yi+1, xi+1]*fx)*fy; out.append(cp.where(inside[..., None], v[..., :3]+g*(1-v[..., 3:]), 0))
-        b_=time.time(); r=(cp.clip(cp.concatenate(out, 1), 0, 1)*255).astype('u1').get(); s.tt.append((a_-T_,b_-a_,time.time()-b_)); return r
+        return (cp.clip(cp.concatenate(out, 1), 0, 1)*255).astype('u1').get()
     def serve(s):
         while not s.h.closed:
             c, _ = s.server.accept(); enc = sp.Popen(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H//2}', '-r', str(s.fps), '-i', '-', '-vf', *(('format=nv12,hwupload_cuda,scale_cuda=3664:1920', '-b:v', '40M', '-maxrate', '40M', '-bufsize', '40M') if 'compression' in s.eye.on else ('format=yuv420p', '-b:v', '60M')), '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-flush_packets', '1', '-f', 'h264', '-'], stdin=sp.PIPE, stdout=c.fileno(), stderr=open(s.h.dir/'screen.log', 'w')); c.close(); t = time.time()
             try:
-                while not s.h.closed: pp=s.picture().tobytes(); w_=time.time(); enc.stdin.write(pp); enc.stdin.flush(); s.tt[-1]+=(time.time()-w_,); s.frames += 1; t = max(t+1/s.fps, time.time()-.1); time.sleep(max(0, t-time.time()))
+                while not s.h.closed: enc.stdin.write(s.picture().tobytes()); enc.stdin.flush(); s.frames += 1; t = max(t+1/s.fps, time.time()-.1); time.sleep(max(0, t-time.time()))
             except (BrokenPipeError, AssertionError): pass
             enc.kill(); enc.wait()
 

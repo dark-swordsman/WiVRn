@@ -198,7 +198,7 @@ def room_test(config=BOX, camera='clean', seed=1):
     import room as R; b = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(config); r = R.Room(b, note=h.dir/'room.json'); s = R.Screen(h, r, camera=camera, seed=seed); return h, r, s, R
 def scan_and_find(camera='clean', seed=1):
     """record the made-up room with the real scanner, save it, turn and shift the room, find it again. Returns what came out, with the true errors"""
-    import json; h, room, screen, R = room_test(camera=camera, seed=seed); on = screen.eye.on; turns = 6 if 'fast' in on else 3 if 'motion' in on else 1; q = {}; pc = R.Pc(h); pc.start(); m, _ = start_scan(h); pc.wait('recording until'); time.sleep(3.2); n, t = screen.frames, time.time(); look_around(h, 24, turns); print('capture, draw, read back, encoder ms', (np.array([x for x in screen.tt if len(x) == 4])[-300:].mean(0)*1000).round(1)); q['pictures_a_second'] = round((screen.frames-n)/(time.time()-t), 1); save(h, 'painted'); k = pc.mark(); h.press('right', 'a'); v = pc.wait(r'recorded (\d+) s: (\d+) square metres painted, ([\d,]+) details', k, 90); print('  the recorder says:', v[1])
+    import json; h, room, screen, R = room_test(camera=camera, seed=seed); on = screen.eye.on; turns = 6 if 'fast' in on else 3 if 'motion' in on else 1; q = {}; pc = R.Pc(h); pc.start(); m, _ = start_scan(h); pc.wait('recording until'); time.sleep(3.2); n, t = screen.frames, time.time(); look_around(h, 24, turns); q['pictures_a_second'] = round((screen.frames-n)/(time.time()-t), 1); save(h, 'painted'); k = pc.mark(); h.press('right', 'a'); v = pc.wait(r'recorded (\d+) s: (\d+) square metres painted, ([\d,]+) details', k, 90); print('  the recorder says:', v[1])
     d = pc.scans()[-1]; result = json.loads((d/'result.log').read_text().strip().splitlines()[-1]); raw = (d/'room.ply').read_bytes(); pts = np.frombuffer(raw[raw.index(b'end_header')+11:], dtype=[('p', '<f4', 3), ('c', 'u1', 3)])['p'].astype(float); off = room.off(pts)*1000; q.update(points=len(pts), median_mm=round(float(np.median(off)), 1), p90_mm=round(float(np.percentile(off, 90)), 1), square_metres=round(result['painted_m2'], 1), details=result['details'], detail_error_px=round(result['error_px'], 2))
     h.wait('to settings', m); h.move(1, head=(0, 1.6, 0), look=(0, 0)); h.show('Save', (900, 600)); k = pc.mark(); h.click('Save'); pc.wait('room saved', k, 90)      # the menu opens where it was before
     room.place(math.radians(35), (.6, .15, -.4)); truth = room.box(); at = room.to_headset; m = h.mark(); k = pc.mark(); h.click('Find'); h.wait('scanrec start', m); h.move(1, head=at((0, 1.5, .3)), look=(35, -20)); time.sleep(2)
@@ -239,18 +239,26 @@ def run(name):
         for h in HEADSETS: h.close()
 
 if __name__ == '__main__':
-    if len(sys.argv) > 2 and sys.argv[1] == '--trial':            # test.py --trial <camera> <seed> trial: one line of results for the table in the guide
+    if len(sys.argv) > 2 and sys.argv[1] == '--trial':            # test.py --trial <camera> <seed> <folder in build-sim/run>: one line of results
         sandbox(); import json; camera, seed = sys.argv[2], int(sys.argv[3])
         try: h, q = scan_and_find(camera, seed)
         except AssertionError as e: q = dict(failed=str(e)[:200])
         q = dict(camera=camera, seed=seed, **q); print(json.dumps(q), flush=True); f = open(OUT/'trials.jsonl', 'a'); f.write(json.dumps(q)+'\n'); f.close(); [h.close() for h in HEADSETS]; os._exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == '--one': sandbox(); os._exit(run(sys.argv[-1]))
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('names', nargs='*'); a.add_argument('-j', type=int, default=3, help='how many at the same time'); a.add_argument('-l', action='store_true', help='list the tests'); a.add_argument('--record', action='store_true', help='videos: what the headset shows, and the room from outside'); a.add_argument('--videos', default='/data/Videos/WiVRn-Piano-sim', help='folder for them; each run gets its own folder in it'); a.add_argument('--live', metavar='FOLDER', help='keep first-person.jpg and external.jpg there up to date'); a = a.parse_args()
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('names', nargs='*'); a.add_argument('-j', type=int, default=3, help='how many at the same time'); a.add_argument('-l', action='store_true', help='list the tests'); a.add_argument('--record', action='store_true', help='videos: what the headset shows, and the room from outside'); a.add_argument('--videos', default='/data/Videos/WiVRn-Piano-sim', help='folder for them; each run gets its own folder in it'); a.add_argument('--camera', metavar='FEED', help='instead of the tests: scan and find the made-up room with this camera picture, and print the errors. clean, real, bad, or with changes: clean+noise, real-warp; several with commas'); a.add_argument('--runs', type=int, default=3, help='how often for each --camera'); a.add_argument('--live', metavar='FOLDER', help='keep first-person.jpg and external.jpg there up to date'); a = a.parse_args()
     if a.l: [print(f'{k:14} {f.__doc__}') for k, f in TESTS.items()]; sys.exit()
     if a.live: os.environ['WIVRN_SIM_LIVE'] = os.path.abspath(a.live)
     if a.record:
         f = os.path.join(a.videos, time.strftime('%Y-%m-%d-%H%M%S')); os.makedirs(f); os.environ['WIVRN_SIM_RECORD'] = f; print('videos:', f)
         open(f+'/README.txt', 'w').write('Recorded from the simulated headset (WiVRn Piano, tools/sim). "made-up-room": everything in it is invented, fine to show to others.\n"REAL-SCAN": the blue paint is a scan of a real home. Do not publish those.\n')
+    if a.camera:
+        import json, feed
+        for c in a.camera.split(','): feed.flaws(c)
+        for c in a.camera.split(','):
+            rows = [json.loads(sp.run([sys.executable, __file__, '--trial', c, str(k+1), 'camera'], stdout=sp.PIPE, text=True, timeout=240).stdout.strip().splitlines()[-1]) for k in range(a.runs)]
+            for r in rows: print(json.dumps(r), flush=True)
+            ok = [r for r in rows if r.get('found_mm') is not None]; print(f'{c}: found {len(ok)} of {len(rows)}'+''.join(f', {k} {np.median([r[k] for r in ok]):g}' for k in ('pictures_a_second', 'median_mm', 'p90_mm', 'detail_error_px', 'found_mm', 'found_degrees') if ok), flush=True)
+        sys.exit()
     names = a.names or list(TESTS); bad = [n for n in names if n not in TESTS]
     if bad: sys.exit(f'no such test: {bad}')
     lock = threading.Lock(); todo = list(names); failed = []; T = time.time()
