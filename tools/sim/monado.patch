@@ -81,7 +81,7 @@ index 22e25808..30f2fb81 100644
  	if (debug_get_bool_option_force_nvidia()) {
  		s->target_identifier = "x11_direct_nvidia";
 diff --git a/src/xrt/compositor/main/comp_window_debug_image.c b/src/xrt/compositor/main/comp_window_debug_image.c
-index 6a12c84e..c43c2be9 100644
+index 6a12c84e..32247e65 100644
 --- a/src/xrt/compositor/main/comp_window_debug_image.c
 +++ b/src/xrt/compositor/main/comp_window_debug_image.c
 @@ -13,6 +13,51 @@
@@ -103,7 +103,7 @@ index 6a12c84e..c43c2be9 100644
 + *
 + * Simulated headset: hands pictures to another program through a shared file, $SIM_CAPTURE.
 + * It raises "want", the next picture is copied and "done" is set to the same number.
-+ * There are two places for pictures, one after the other in the file: one for tests, one for watching.
++ * There are three places for pictures, one after the other in the file: for tests, for watching, for the scanner.
 + * The copying is done by a thread, so nobody waits for it here.
 + *
 + */
@@ -118,7 +118,7 @@ index 6a12c84e..c43c2be9 100644
 +	struct xrt_fov fovs[2];
 +};
 +#define SIM_PIXELS_OFFSET 4096
-+#define SIM_READERS 2
++#define SIM_READERS 3
 +
 +struct sim_slot
 +{

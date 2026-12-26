@@ -11,7 +11,7 @@ from headset import Capture, rotate
 def corner(room, moves, size=(640, 360)):
     """the room from a high corner: headset, what it looks at, controllers"""
     cp = room.cp; w, t = size; eye = np.array([2.05, 2.4, 1.85]); f = np.array([-.35, .75, -1.0])-eye; f /= np.linalg.norm(f); r = np.cross(f, [0, 1, 0]); r /= np.linalg.norm(r); u = np.cross(r, f); k = t/2/np.tan(.62)
-    y, x = np.mgrid[:t, :w]; d = f+((x-w/2+.5)/k)[..., None]*r+((t/2-y-.5)/k)[..., None]*u; im = (room.draw(room.to_headset(eye), cp.asarray(room.to_headset(d)-room.shift, 'f4'))[0].get()*255).astype('u1')[..., ::-1].copy()
+    y, x = np.mgrid[:t, :w]; d = f+((x-w/2+.5)/k)[..., None]*r+((t/2-y-.5)/k)[..., None]*u; im = np.ascontiguousarray((room.draw(room.to_headset(eye), cp.asarray(room.to_headset(d)-room.shift, 'f4'))[0][..., ::-1]*255).astype('u1').get())
     def at(p): q = room.to_room(p)-eye; z = np.maximum(q@f, .05); return np.stack([q@r/z*k+w/2, t/2-q@u/z*k], -1)
     head, look, hands = moves[:3], moves[3:7], [(moves[7:10], moves[10:14]), (moves[14:17], moves[17:21])]
     def line(a, b, c, n=1): (ax, ay), (bx, by) = at(np.array([a, b])).round().astype(int).tolist(); cv2.line(im, (ax, ay), (bx, by), c, n, cv2.LINE_AA)
@@ -52,7 +52,7 @@ def main(run, live, record):
         if note.exists() and note.stat().st_mtime_ns != placed: placed = note.stat().st_mtime_ns; yaw, *shift = json.loads(note.read_text()); room.place(yaw, shift)
         try: p = capture.picture(2, ahead=True)
         except AssertionError: continue
-        now = moves.copy(); a = p.eye(0); a = a[..., :3]+(255-a[..., 3:])*np.array([.33, .36, .34]) if real else None; first = (a if real else see(room, p, 0).get()*255).clip(0, 255).astype('u1')[..., ::-1]
+        now = moves.copy(); a = p.eye(0); a = a[..., :3]+(255-a[..., 3:])*np.array([.33, .36, .34]) if real else None; first = a.clip(0, 255).astype('u1')[..., ::-1] if real else (see(room, p, 0)[..., ::-1]*255).astype('u1').get()
         if mine and (not record or k % 2 == 0): put(live, 'first-person.jpg', cv2.resize(first, (640, 720), interpolation=cv2.INTER_AREA))
         if record: (video.get(1) or video.setdefault(1, Video(record/f'{name}-first-person.mp4', (960, 1080)))).add(np.ascontiguousarray(first))
         if not real and (k % 2 == 0 or cost < .8/hz):              # the view from outside comes second: half as often when time is short

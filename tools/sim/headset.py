@@ -42,7 +42,7 @@ class Picture:
 
 
 class Capture:
-    """Asks Monado for pictures through a shared file, see tools/sim/monado.patch. place: 0 for tests, 1 for watching"""
+    """Asks Monado for pictures through a shared file, see tools/sim/monado.patch. place: 0 for tests, 1 for watching, 2 for the scanner"""
     def __init__(s, path, place=0): s.path, s.place, s.map, s.asked = path, place, None, False
     def ask(s): s.want += 1; struct.pack_into('<I', s.map, 12, s.want); s.asked = True
     def picture(s, timeout=5., ahead=False):

@@ -56,7 +56,7 @@ def pattern(seed, n=2048):
 def RAYS(k=[]):
     """follows each direction to the nearest box or wall, and colours it"""
     import cupy
-    if not k: k.append(cupy.ElementwiseKernel('raw T dirs, raw T eye, raw T M, raw T size, int32 count, raw T C, raw T Hs, raw T B, raw T col, raw T tex, int32 first, int32 keys', 'raw T out', """
+    if not k: k.append(cupy.ElementwiseKernel('raw T dirs, raw T eye, raw T M, raw T size, int32 count, raw T C, raw T Hs, raw T B, raw T col, raw T tex, T strength, int32 first, int32 keys', 'raw T out', """
         T d[3], p[3], L[3], best = 1e9f; int axis = 1, which = -1;
         for (int c = 0; c < 3; c++) { d[c] = dirs[3*i]*M[c]+dirs[3*i+1]*M[3+c]+dirs[3*i+2]*M[6+c]; if (fabsf(d[c]) < 1e-6f) d[c] = 1e-6f; }
         for (int c = 0; c < 3; c++) { T t = (size[(d[c] > 0)*3+c]-eye[c])/d[c]; if (t < best) { best = t; axis = c; } }
@@ -76,7 +76,7 @@ def RAYS(k=[]):
         for (int r = 0; r < 3; r++) { if (which < 0) { L[r] = p[r]; turned[r] = light[r]; } else { L[r] = turned[r] = 0; for (int c = 0; c < 3; c++) { T m = B[9*which+3*r+c]; L[r] += m*(p[c]-C[3*which+c]); turned[r] += m*light[c]; } } }
         T u = axis == 0 ? L[2] : L[0], v = axis == 1 ? L[2] : L[1]; int k = which < 0 ? 0 : which, side = d[axis] > 0, face = which < 0 ? axis*2+side : (k*7+axis*3+side) % 6;
         T g = 1; if (!(which >= first && which < first+keys)) {
-            T x = fabsf(fmodf((u+face*.37f+k*.61f+40)*500, 4092)-2046), y = fabsf(fmodf((v+k*.43f+42)*500, 4092)-2046); int xi = x, yi = y; x -= xi; y -= yi; long a = ((long)face*2048+yi)*2048+xi; g = (tex[a]*(1-x)+tex[a+1]*x)*(1-y)+(tex[a+2048]*(1-x)+tex[a+2049]*x)*y; }
+            T x = fabsf(fmodf((u+face*.37f+k*.61f+40)*500, 4092)-2046), y = fabsf(fmodf((v+k*.43f+42)*500, 4092)-2046); int xi = x, yi = y; x -= xi; y -= yi; long a = ((long)face*2048+yi)*2048+xi; g = (tex[a]*(1-x)+tex[a+1]*x)*(1-y)+(tex[a+2048]*(1-x)+tex[a+2049]*x)*y; g = 1+(g-1)*strength; }
         const T walls[6][3] = {{.72f, .70f, .64f}, {.72f, .70f, .64f}, {.50f, .38f, .27f}, {.85f, .85f, .83f}, {.62f, .68f, .70f}, {.72f, .70f, .64f}};
         T e[3]; for (int c = 0; c < 3; c++) e[c] = fminf(p[c]-size[c], size[3+c]-p[c]);
         T mid = fmaxf(fminf(e[0], e[1]), fminf(fmaxf(e[0], e[1]), e[2])), facing = fabsf(turned[axis])/sqrtf(lit2), shade = (.42f+.75f*facing/(1+.12f*lit2))*(.72f+.28f*fminf(1, fmaxf(mid, 0)/.35f));
@@ -88,7 +88,7 @@ def RAYS(k=[]):
 class Room:
     """x to the right, z backwards, y up, floor at 0. The piano stands where `piano` says: the same numbers as the app's box"""
     def __init__(s, piano, yaw=0., shift=(0, 0, 0), note=None):
-        import cupy; s.note = note; s.cp = cp = cupy; s.piano = piano; s.place(yaw, shift); p = piano; px = lambda x, y, z: turn(p['yaw'])@[x, y, z]+[p['x'], p['y'], p['z']]; w, d = p['width'], p['depth']; dark, wood, white = (.10, .09, .10), (.50, .33, .20), (.86, .85, .80)
+        import cupy; s.note = note; s.texture = 1; s.cp = cp = cupy; s.piano = piano; s.place(yaw, shift); p = piano; px = lambda x, y, z: turn(p['yaw'])@[x, y, z]+[p['x'], p['y'], p['z']]; w, d = p['width'], p['depth']; dark, wood, white = (.10, .09, .10), (.50, .33, .20), (.86, .85, .80)
         B = [(px(0, -.05, -d/2), (w, .10, d), p['yaw'], dark), (px(0, .06, -d+.04), (w, .14, .05), p['yaw'], dark), (px(-w/2+.05, -.42, -d/2), (.05, .66, d*.8), p['yaw'], dark), (px(w/2-.05, -.42, -d/2), (.05, .66, d*.8), p['yaw'], dark), (px(0, .2, -d+.05), (.42, .26, .015), p['yaw'], white)]
         n = max(8, round((w-.12)/.0235)); keys = [(px((i-(n-1)/2)*.0235, .004, -.075), (.0215, .018, .14), p['yaw'], white) for i in range(n)]+[(px((i-n/2)*.0235, .012, -.105), (.011, .022, .085), p['yaw'], (.05, .05, .05)) for i in range(1, n) if i % 7 not in (0, 3)]
         s.keys = len(B), len(keys); B += keys
@@ -108,7 +108,7 @@ class Room:
     def box(s): v = s.to_headset([s.piano[k] for k in 'xyz']); return dict(s.piano, x=v[0], y=v[1], z=v[2], yaw=s.piano['yaw']+s.yaw)
     def draw(s, eye, dirs):
         """colours (0..1) seen from a point along directions, both in the headset's coordinates; dirs: cupy array (..., 3)"""
-        cp = s.cp; f = lambda x: cp.asarray(np.ascontiguousarray(x), 'f4'); d = cp.ascontiguousarray(dirs.astype('f4')); n = d.size//3; out = cp.empty((*d.shape[:-1], 4), 'f4'); RAYS()(n, d, f(s.to_room(eye)), f(turn(s.yaw)), f(s.size), len(s.boxes), s.c, s.h, s.m, s.col, s.tex, *map(np.int32, s.keys), out); return out[..., :3], out[..., 3]
+        cp = s.cp; f = lambda x: cp.asarray(np.ascontiguousarray(x), 'f4'); d = cp.ascontiguousarray(dirs.astype('f4')); n = d.size//3; out = cp.empty((*d.shape[:-1], 4), 'f4'); RAYS()(n, d, f(s.to_room(eye)), f(turn(s.yaw)), f(s.size), len(s.boxes), s.c, s.h, s.m, s.col, s.tex, np.float32(s.texture), *map(np.int32, s.keys), out); return out[..., :3], out[..., 3]
     def off(s, p):
         """distance in metres of points (in the headset's coordinates) from the nearest surface"""
         p = s.to_room(p); lo, hi = s.size; best = np.abs(np.concatenate([p-lo, hi-p], 1)).min(1)
@@ -124,27 +124,37 @@ def see(room, p, e, step=1, pose=None):
 
 class Screen:
     """The headset's screen as H.264, for the scanner: both eyes side by side through the lens, at half size"""
-    def __init__(s, headset, room, fps=30):
-        import cupy as cp; from test import strip; s.h, s.room, s.fps, s.strip = headset, room, fps, strip; sys.path.append(str(SCANNER)); from core import project, ray
+    def __init__(s, headset, room, fps=45, camera='clean', seed=1):
+        import cupy as cp; from test import strip; from headset import Capture; s.capture = Capture(headset.dir/'capture', 2); s.camera = camera; s.h, s.room, s.fps, s.strip = headset, room, fps, strip; sys.path.append(str(SCANNER)); from core import project, ray; from feed import Camera
         lens = SCANNER/'lens.json'; lens = json.loads(lens.read_text())['lens'] if lens.exists() else LENS; w, h = W//2, H//2; y, x = np.mgrid[:h, :w]; s.rays = []
         for e in (0, 1): v = ray([*lens, e], x*2+.5, y*2+.5); a, b = project(np, [*lens, e], v); v[~(np.hypot(a-x*2-.5, b-y*2-.5) < 1)] = 0, 0, -1; s.rays.append(cp.asarray(v*[1, -1, -1], 'f4'))      # image axes -> OpenXR axes; the corners see nothing
-        s.poses = {}; s.frames = 0; s.off = []; headset.on_line.append(s.line); path = headset.dir/'runtime/screen'; path.unlink(missing_ok=True); s.server = socket.socket(socket.AF_UNIX); s.server.bind(str(path)); s.server.listen(); threading.Thread(target=s.serve, daemon=True).start()
+        s.eye = Camera(room, s.rays, lens, camera, seed); s.poses = {}; s.newest = (0, 0); s.frames = 0; s.off = []; headset.on_line.append(s.line); path = headset.dir/'runtime/screen'; path.unlink(missing_ok=True); s.server = socket.socket(socket.AF_UNIX); s.server.bind(str(path)); s.server.listen(); threading.Thread(target=s.serve, daemon=True).start()
     def line(s, l):
-        if 'scanpose ' in l: v = [float(x) for x in l.split('scanpose ')[1].split()]; q = lambda k: np.array([*v[k+3:k+7], *v[k:k+3]]); s.poses[int(v[17]) % 4096] = q(3), q(10)
+        if 'scanpose ' in l: v = [float(x) for x in l.split('scanpose ')[1].split()]; q = lambda k: np.array([*v[k+3:k+7], *v[k:k+3]]); n = int(v[17]) % 4096; s.poses[n] = (v[0]+v[1])/1e9, (q(3), q(10)); s.newest = n, s.newest[0]
+    def at(s, e, n, p):
+        """where an eye is as a function of time, close to picture n"""
+        if n not in s.poses: q = p.poses[e]; m = matrix(q[:4]); return 0, lambda t: (q[4:], m)
+        t0, q = s.poses[n]; a = q[e]; back = s.poses.get((n-2) % 4096); m = matrix(a[:4])
+        if back is None or not 0 < t0-back[0] < .3: return t0, lambda t: (a[4:], m)
+        b = back[1][e]; gap = t0-back[0]; b = b if a[:4]@b[:4] > 0 else np.r_[-b[:4], b[4:]]
+        def pose(t):
+            if t == t0: return a[4:], m
+            k = (t-t0)/gap; c = a+(a-b)*k; return c[4:], matrix(c[:4]/np.linalg.norm(c[:4]))
+        return t0, pose
     def picture(s):
         """one picture in black and white, as numbers from 0 to 255 for each colour: the app adds blue"""
-        cp = s.room.cp; p = s.h.picture(); n = s.strip(p); pose = s.poses.get(n) if n is not None else None; out = []
-        if pose is not None: s.off.append(np.linalg.norm(pose[0][4:]-p.poses[0][4:]))
+        cp = s.room.cp; T_=time.time(); p = s.capture.picture(ahead=True); s.tt=getattr(s,'tt',[]); a_=time.time(); n = s.strip(p); out = []
+        if n in s.poses: s.off.append(np.linalg.norm(s.poses[n][1][0][4:]-p.poses[0][4:]))
         for e in (0, 1):
-            r = s.rays[e]; q = p.poses[e] if pose is None else pose[e]; back, _ = s.room.draw(q[4:], r@cp.asarray(matrix(q[:4]).T, 'f4')); g = (back*cp.asarray([.3, .59, .11], 'f4')).sum(-1, keepdims=True); a = cp.asarray(p.eye(e), 'f4')/255; h, w = a.shape[:2]; l, R, u, d = np.tan(p.fovs[e]); z = cp.maximum(-r[..., 2], 1e-3)
+            t, pose = s.at(e, n, p); g = s.eye(e, t, pose)[..., None]; r = s.rays[e]; a = cp.asarray(p.eye(e), 'f4')/255; h, w = a.shape[:2]; l, R, u, d = np.tan(p.fovs[e]); z = cp.maximum(-r[..., 2], 1e-3)
             x, y = (r[..., 0]/z-l)/(R-l)*w-.5, (r[..., 1]/z-u)/(d-u)*h-.5; inside = (x > 0)&(y > 0)&(x < w-1)&(y < h-1)&(r[..., 2] < 0); xi, yi = cp.clip(x, 0, w-2).astype(int), cp.clip(y, 0, h-2).astype(int); fx, fy = cp.clip(x-xi, 0, 1)[..., None], cp.clip(y-yi, 0, 1)[..., None]
             v = (a[yi, xi]*(1-fx)+a[yi, xi+1]*fx)*(1-fy)+(a[yi+1, xi]*(1-fx)+a[yi+1, xi+1]*fx)*fy; out.append(cp.where(inside[..., None], v[..., :3]+g*(1-v[..., 3:]), 0))
-        return (cp.clip(cp.concatenate(out, 1), 0, 1)*255).astype('u1').get()
+        b_=time.time(); r=(cp.clip(cp.concatenate(out, 1), 0, 1)*255).astype('u1').get(); s.tt.append((a_-T_,b_-a_,time.time()-b_)); return r
     def serve(s):
         while not s.h.closed:
-            c, _ = s.server.accept(); enc = sp.Popen(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H//2}', '-r', str(s.fps), '-i', '-', '-vf', 'format=yuv420p', '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-b:v', '30M', '-flush_packets', '1', '-f', 'h264', '-'], stdin=sp.PIPE, stdout=c.fileno(), stderr=open(s.h.dir/'screen.log', 'w')); c.close(); t = time.time()
+            c, _ = s.server.accept(); enc = sp.Popen(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H//2}', '-r', str(s.fps), '-i', '-', '-vf', *(('format=nv12,hwupload_cuda,scale_cuda=3664:1920', '-b:v', '40M', '-maxrate', '40M', '-bufsize', '40M') if 'compression' in s.eye.on else ('format=yuv420p', '-b:v', '60M')), '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-flush_packets', '1', '-f', 'h264', '-'], stdin=sp.PIPE, stdout=c.fileno(), stderr=open(s.h.dir/'screen.log', 'w')); c.close(); t = time.time()
             try:
-                while not s.h.closed: enc.stdin.write(s.picture().tobytes()); enc.stdin.flush(); s.frames += 1; t = max(t+1/s.fps, time.time()-.1); time.sleep(max(0, t-time.time()))
+                while not s.h.closed: pp=s.picture().tobytes(); w_=time.time(); enc.stdin.write(pp); enc.stdin.flush(); s.tt[-1]+=(time.time()-w_,); s.frames += 1; t = max(t+1/s.fps, time.time()-.1); time.sleep(max(0, t-time.time()))
             except (BrokenPipeError, AssertionError): pass
             enc.kill(); enc.wait()
 
