@@ -48,7 +48,7 @@ class Headset:
         for d in ('home', 'config/monado', 'config/wivrn', 'runtime', 'cache', 'data', 'properties'): (s.dir/d).mkdir(parents=True, exist_ok=True)
         (s.dir/'runtime').chmod(0o700); (s.dir/'runtime'/'monado_comp_ipc').unlink(missing_ok=True)
         w, h = EYE; (s.dir/'config/monado/config_v0.json').write_text(json.dumps(dict(active='remote', remote=dict(version=0, port=4242, view_count=2, w_pixels=2*w, h_pixels=h, w_meters=.13, h_meters=.07))))
-        if not keep_config: (s.dir/'config/wivrn/client.json').write_text(json.dumps({'first_run': False, **(config or {})}))
+        if not keep_config: (s.dir/'config/wivrn/client.json').write_text(json.dumps({'servers': [], 'first_run': False, **(config or {})}))
         env = {k: os.environ[k] for k in ('PATH', 'LANG', 'USER') if k in os.environ}
         s.env = dict(env, HOME=str(s.dir/'home'), XDG_CONFIG_HOME=str(s.dir/'config'), XDG_CACHE_HOME=str(s.dir/'cache'), XDG_DATA_HOME=str(s.dir/'data'), XDG_RUNTIME_DIR=str(s.dir/'runtime'), LANG='C.UTF-8',
             XR_RUNTIME_JSON=str(OUT/'monado-build/openxr_monado-dev.json'), SIM_CAPTURE=str(s.dir/'capture'), SIM_FOV=' '.join(map(str, FOV)), XRT_COMPOSITOR_COMPUTE='0', XRT_COMPOSITOR_SCALE_PERCENTAGE='100', XRT_COMPOSITOR_DEFAULT_FRAMERATE='60',

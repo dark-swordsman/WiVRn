@@ -227,10 +227,27 @@ index 6a12c84e..9096c2d5 100644
  
  	// For error checking.
 diff --git a/src/xrt/compositor/multi/comp_multi_compositor.c b/src/xrt/compositor/multi/comp_multi_compositor.c
-index b542b606..5006e944 100644
+index b542b606..a3e15a40 100644
 --- a/src/xrt/compositor/multi/comp_multi_compositor.c
 +++ b/src/xrt/compositor/multi/comp_multi_compositor.c
-@@ -775,6 +775,31 @@ multi_compositor_layer_equirect2(struct xrt_compositor *xc,
+@@ -615,9 +615,14 @@ multi_compositor_discard_frame(struct xrt_compositor *xc, int64_t frame_id)
+ 	int64_t now_ns = os_monotonic_get_ns();
+ 
+ 	os_mutex_lock(&mc->msc->list_and_timing_lock);
+-	u_pa_mark_discarded(mc->upa, frame_id, now_ns);
++	// Simulated headset: when the app starts a new frame without ending this one, a Quest keeps showing the
++	// one before. WiVRn counts on that when it has no new picture from the server.
++	const bool keep = frame_id < 0;
++	u_pa_mark_discarded(mc->upa, keep ? ~frame_id : frame_id, now_ns);
+ 	// Need to drop delivered frame as it shouldn't be reused.
+-	multi_compositor_retire_delivered_locked(mc, now_ns);
++	if (!keep) {
++		multi_compositor_retire_delivered_locked(mc, now_ns);
++	}
+ 	os_mutex_unlock(&mc->msc->list_and_timing_lock);
+ 
+ 	return XRT_SUCCESS;
+@@ -775,6 +780,31 @@ multi_compositor_layer_equirect2(struct xrt_compositor *xc,
  	return XRT_SUCCESS;
  }
  
@@ -262,7 +279,7 @@ index b542b606..5006e944 100644
  static xrt_result_t
  multi_compositor_layer_commit(struct xrt_compositor *xc, xrt_graphics_sync_handle_t sync_handle)
  {
-@@ -1001,6 +1026,10 @@ multi_compositor_create(struct multi_system_compositor *msc,
+@@ -1001,6 +1031,10 @@ multi_compositor_create(struct multi_system_compositor *msc,
  	mc->base.base.layer_cylinder = multi_compositor_layer_cylinder;
  	mc->base.base.layer_equirect1 = multi_compositor_layer_equirect1;
  	mc->base.base.layer_equirect2 = multi_compositor_layer_equirect2;
@@ -328,6 +345,21 @@ index cfd6d658..ac1cd753 100644
  
  #include <stdio.h>
  
+diff --git a/src/xrt/state_trackers/oxr/oxr_api_verify.h b/src/xrt/state_trackers/oxr/oxr_api_verify.h
+index 63541daf..f2af3457 100644
+--- a/src/xrt/state_trackers/oxr/oxr_api_verify.h
++++ b/src/xrt/state_trackers/oxr/oxr_api_verify.h
+@@ -354,8 +354,8 @@ struct oxr_subaction_paths;
+ 	} while (false)
+ 
+ #define OXR_VERIFY_PASSTHROUGH_FLAGS(log, flags)                                                                       \
+-	if (flags == 0 ||                                                                                              \
+-	    (flags & (XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB | XR_PASSTHROUGH_LAYER_DEPTH_BIT_FB)) == 0)         \
++	if ((flags & ~(XrPassthroughFlagsFB)(XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB |                             \
++	                                     XR_PASSTHROUGH_LAYER_DEPTH_BIT_FB)) != 0)                                 \
+ 		return oxr_error(log, XR_ERROR_VALIDATION_FAILURE,                                                     \
+ 		                 "flags is not a valid combination of XrPassthroughFlagBitsFB values");
+ 
 diff --git a/src/xrt/state_trackers/oxr/oxr_passthrough.c b/src/xrt/state_trackers/oxr/oxr_passthrough.c
 index e49b7d25..e8570edf 100644
 --- a/src/xrt/state_trackers/oxr/oxr_passthrough.c
@@ -341,3 +373,30 @@ index e49b7d25..e8570edf 100644
  #include "oxr_chain.h"
  #include "oxr_pretty_print.h"
  
+diff --git a/src/xrt/state_trackers/oxr/oxr_session.c b/src/xrt/state_trackers/oxr/oxr_session.c
+index cd0de0df..78ab1b9e 100644
+--- a/src/xrt/state_trackers/oxr/oxr_session.c
++++ b/src/xrt/state_trackers/oxr/oxr_session.c
+@@ -1186,7 +1186,8 @@ oxr_session_frame_begin(struct oxr_logger *log, struct oxr_session *sess)
+ 
+ 		ret = XR_FRAME_DISCARDED;
+ 		if (xc != NULL) {
+-			xrt_result_t xret = xrt_comp_discard_frame(xc, sess->frame_id.begun);
++			// Simulated headset: negative = keep showing the last frame, see multi_compositor_discard_frame
++			xrt_result_t xret = xrt_comp_discard_frame(xc, ~sess->frame_id.begun);
+ 			OXR_CHECK_XRET(log, sess, xret, xrt_comp_discard_frame);
+ 			sess->frame_id.begun = -1;
+ 
+diff --git a/src/xrt/state_trackers/oxr/oxr_session_frame_end.c b/src/xrt/state_trackers/oxr/oxr_session_frame_end.c
+index 5bc5d81f..0f1484e3 100644
+--- a/src/xrt/state_trackers/oxr/oxr_session_frame_end.c
++++ b/src/xrt/state_trackers/oxr/oxr_session_frame_end.c
+@@ -1205,7 +1205,7 @@ verify_passthrough_layer(struct xrt_compositor *xc,
+ 	                 "(frameEndInfo->layers[%u]->type) layer type XrCompositionLayerPassthroughFB not supported",
+ 	                 layer_index);
+ #else
+-	if (passthrough->flags == 0 || (passthrough->flags & (XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT |
++	if (passthrough->flags != 0 && (passthrough->flags & (XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT |
+ 	                                                      XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+ 	                                                      XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT)) == 0) {
+ 		return oxr_error(log, XR_ERROR_LAYER_INVALID,
