@@ -60,11 +60,6 @@ namespace
 {
 constexpr float control_w = ui::metrics::setting_control_width;
 
-float toggle_width()
-{
-	return ImGui::GetFrameHeight() * ui::metrics::control_height * ui::metrics::toggle_aspect;
-}
-
 } // namespace
 
 void wivrn::gui::render_settings(const settings_context & ctx, const char * card_id, const std::vector<setting> & list)
