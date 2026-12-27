@@ -50,6 +50,11 @@ void scenes::stream::guard_room_found()
 	still_there.found();
 }
 
+bool scenes::stream::room_trusted() const
+{
+	return still_there();
+}
+
 room_guard::body scenes::stream::body_now(XrTime now) const
 {
 	room_guard::body who;

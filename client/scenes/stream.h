@@ -359,6 +359,7 @@ private:
 	size_t guard_suggestion = 0;
 	XrTime guard_time = 0, guard_begin = 0, box_time = 0;
 	room_guard::body body_now(XrTime now) const; // in the coordinates of the headset
+	bool room_trusted() const; // the headset has not moved its coordinates since the room was found
 	bool guard_known = false; // place of the room, in the last frame
 	bool guard_told = false; // the user knows that there are no warnings
 	const room_guard::plan * floor_plan() const;

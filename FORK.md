@@ -15,6 +15,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/room_guard.*` | Room warnings: settings, boundaries, distances, fading, when to trust the place of the room, floor plan from the PC. Plain maths |
 | `client/scenes/guard_view.*`, `client/shaders/room_guard.glsl` | Draws them over the game, and gets the floor plan |
 | `client/scenes/stream_guard.cpp` | Their part of the streaming scene, with the marking and moving tool |
+| `client/room_edit.h` | Editing by pointing: what the ray of a controller hits, and what dragging does. Plain maths |
+| `client/scenes/stream_edit.cpp` | Its part of the streaming scene |
 | `client/auto_find.h` | Decides when to look for the room without being asked, or to suggest it |
 | `client/recording_limit.h` | Longest recording: 30 minutes. It then ends as if A was pressed, with a message a minute before |
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
@@ -65,7 +67,17 @@ Settings file (`client.json`): `box_enabled` (all boxes on or off), `box_layout`
 - Positions are in the headset's stage space, in metres. `box_room` is where the saved room was when it was last found; a box with `anchored` belongs to that place and moves along at the next find. `piano` marks the box that is saved with the room on the PC.
 - The settings of piano11 (`box_x`, `box_width`, ...) become one box called "Piano". They are still written, so going back to piano11 keeps that box and loses the others.
 - **At most 8 boxes in a layout, 8 layouts.** Every box in view costs one more ray test per pixel; 8 bounds the worst case. One box uses the same shader path as before, boxes outside of the picture are skipped on the CPU. The cost of many boxes has not been measured on a Quest.
+- **When a box shows:** by default it fades in when the head or a controller comes closer than "Appears at" on the page "Room" (`room_guard.show`, 0.7 m), like the walls, also while the room warnings are off. A box can have its own distance (`"shown_from": "own", "distance": 1.5`) or always show (`"shown_from": "always"`). The same fields work for boundaries; there, the distance of full strength grows and shrinks along. On the page "Boxes" and while editing, all boxes show.
 - "Only from the front" is decided on the CPU: behind the back face of the box, it is not drawn. No cost for the shader.
+
+## Editing by pointing
+
+"Edit by pointing", on the pages "Boxes" and "Room". Passthrough boxes are blue, boundaries orange, the chosen one green.
+
+- The trigger of the right controller chooses what it points at. Trigger again and drag: the thing itself, or one of its dots (sides, top and bottom, ends of a wall or edge). While dragging, the stick turns it and moves it closer or away. Walls and solid boxes stay at their height.
+- Walls that meet within 3 cm stay joined, unless "Keep corners together" is off. The end of a wall jumps to another corner within 8 cm.
+- The window at the left has name, distance, on and off, delete, and undo (30 steps, until the editor is closed or the headset moves its coordinates). B cancels a drag, or closes the editor.
+- Boundaries can only be edited while the place of the room is known. Otherwise they would be wrong after the next find.
 
 ## Room warnings
 
@@ -76,6 +88,8 @@ Settings file (`client.json`): `box_enabled` (all boxes on or off), `box_layout`
 - **Outline:** faint lines on the floor.
 
 Settings (`room_guard` in `client.json`, defaults): `dots`, `boundaries`, `outline` (false), `show` 0.7 and `full` 0.3 (metres: starts to show, full strength), `above` 0.3 (metres: how far up a hand or the head reaches), `dots_strength` 0.8, `boundaries_strength` 0.8, `outline_strength` 0.25, `outline_range` 3. Boundaries: `room_boundaries`, at most 48. The fixed values (5 cm of slack, fading times, jumps) are in `room_guard.h` and `.cpp`.
+
+**Marking walls:** touch one corner after another with the controller and press A; each press after the first makes a wall from the last corner. A press within 12 cm of the first corner closes the room and finishes. B finishes, holding B takes the last corner back, the sticks set the top and bottom of the next walls.
 
 How it decides:
 - Distance is horizontal, to the nearest of the head and both controllers. Height only counts for things overhead: they are ignored until a hand or the head is less than `above` below them. Hands without controllers don't count.

@@ -1382,6 +1382,8 @@ void settings_room_editor(const settings_context & ctx, const edit_context & e)
 		using shape = room_guard::boundary::shape;
 		ui::page_header(_("Edit in the room"), _("Point at something and pull the trigger to choose it.\nThen drag it, or drag its dots. The stick turns it and moves it closer or away."));
 		const std::string find_first = _("Use Find my room first.");
+		if (not e.place_known and not config.guard.boundaries.empty())
+			ImGui::TextWrapped("%s", _("Walls, solid boxes and edges are not shown: the place of your room is not known. Use Find my room, or say on the Room page that it is right.").c_str());
 		button("##edit_wall", _("New walls"), _("Touch one corner after another."), _("Mark walls"), [&e] { e.mark(shape::wall); }, e.place_known, find_first);
 		button("##edit_box", _("New box"), _("Warns you about a desk, shelf or bed."), _("Mark a solid box"), [&e] { e.mark(shape::box); }, e.place_known, find_first);
 		button("##edit_edge", _("New edge"), _("A table edge, a step or a beam."), _("Mark an edge"), [&e] { e.mark(shape::edge); }, e.place_known, find_first);

@@ -318,6 +318,10 @@ def edit_walls():
     aim_at(h, (0, 3, -3), hand); trigger(h, 1); trigger(h, 0); m = h.mark(); h.click('Mark an edge'); h.frames(6)
     for q in ((-.2, .8, .4), (.2, .8, .4)): h.move(.25, right=q, right_rot=quat()); h.press('right', 'a')
     h.press('right', 'a'); h.wait('Boundary saved: Edge', m); h.wait('Room editor opened', m); check(True, 'after marking an edge, the editor is there again'); h.frames(10); m = h.mark(); h.press('right', 'b'); h.wait('Room editor closed', m); h.wait('to settings', m); h.frames(5); h.find('Mark walls'); check(True, 'B ends it')
+    # walls must not be moved while the room may be somewhere else
+    edit(h); m = h.mark()
+    for x in (h.head, h.left.pos, h.right.pos): x += [4, 0, 0]
+    h.wait('Room warnings hidden', m); h.move(0, head=[0, 1.6, 1.4]); time.sleep(.5); old = boundaries(h); m = h.mark(); pull(h, w(1)[1]*[1, 0, 1]+[0, 1, 0], (1.3, 1, .3), hand=hand); save(h, 'lost'); check(boundaries(h) == old and not h.seen('Room editor: cho', m), 'nothing can be chosen or moved while the place of the room is not known')
 
 @test
 def edit_boxes():

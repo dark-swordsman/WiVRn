@@ -66,6 +66,9 @@ std::vector<scenes::stream::room_editor::thing> scenes::stream::editor_things() 
 	for (size_t i = 0; i < config.boxes.boxes().size(); ++i)
 		if (config.boxes.boxes()[i].box.valid())
 			res.push_back({true, i});
+	// Moved in a room that is not where we think it is, a wall would be wrong after the next find
+	if (not room_trusted())
+		return res;
 	for (size_t i = 0; i < config.guard.boundaries.size(); ++i)
 		if (config.guard.here(config.guard.boundaries[i], config.boxes))
 			res.push_back({false, i});
@@ -193,6 +196,8 @@ bool scenes::stream::update_editor(XrTime now, float period)
 	const auto exists = [&](const std::optional<room_editor::thing> & t) { return t and std::ranges::find(things, *t) != things.end(); };
 	if (not exists(e.selected))
 	{
+		if (e.drag)
+			config.save();
 		e.selected.reset();
 		e.drag.reset();
 	}
