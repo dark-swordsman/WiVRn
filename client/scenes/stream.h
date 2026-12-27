@@ -37,6 +37,7 @@
 #include "wivrn_client.h"
 #include "wivrn_packets.h"
 #include "xr/space.h"
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -286,6 +287,10 @@ private:
 		bool ok_new = true;
 		bool cancel_held = true;
 		std::optional<std::pair<glm::vec3, glm::quat>> grab;
+		// Walls are marked in a row, each from the last corner to the next. points: all corners so far
+		float top = 2, bottom = 0; // metres above the floor
+		std::optional<XrTime> cancel_since; // B went down: a short press ends the row, a long one takes the last corner back
+		bool full = false;
 	};
 	std::optional<boundary_tool> guard_tool;
 	std::optional<guard_view> guard;
@@ -300,6 +305,8 @@ private:
 	bool update_guard(XrTime now); // false if there is nothing to draw
 	void draw_guard(uint32_t view, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrPosef, view_count> & eyes);
 	wivrn::gui::guard_context guard_settings();
+	bool gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<::passthrough_box(glm::vec3, glm::vec3)> & wall);
+	bool save_boundary(const char * name, room_guard::boundary::shape kind, const ::passthrough_box & box);
 	void gui_boundary_tool(XrTime predicted_display_time, float predicted_display_period);
 
 	// Where check points were touched, until the headset moves its coordinates

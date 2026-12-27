@@ -251,9 +251,9 @@ def guard_outline():
 @test
 def guard_boundaries():
     """mark a wall and a box, see them come and go, name, move, switch off and delete them"""
-    h, g = with_guard(); page(h, 'Room'); h.show('Mark a wall', (900, 600)); save(h, 'page-mark'); h.click('Mark a wall'); h.wait('to foveation_settings'); h.move(.3, head=[0, 1.6, .6], look=(0, -10)); m = h.mark()
+    h, g = with_guard(); page(h, 'Room'); h.show('Mark walls', (900, 600)); save(h, 'page-mark'); h.click('Mark walls'); h.wait('to foveation_settings'); h.move(.3, head=[0, 1.6, .6], look=(0, -10)); m = h.mark()
     for x in (-.6, .6): h.move(.3, right=[x, 1.1, -.5]); time.sleep(.2); x > 0 and save(h, 'marking'); h.press('right', 'a')
-    time.sleep(.3); save(h, 'adjusting'); h.press('right', 'a'); h.wait('Boundary saved: Wall', m); h.wait('to settings', m); time.sleep(.3); save(h, 'page-wall'); b, = boundaries(h); at = lambda b: np.array([b['x'], b['y'], b['z']])@g.turned(g.yaw).T+g.shift
+    h.wait('Boundary saved: Wall', m); time.sleep(.3); save(h, 'next-corner'); h.press('right', 'b'); h.wait('to settings', m); time.sleep(.3); save(h, 'page-wall'); b, = boundaries(h); at = lambda b: np.array([b['x'], b['y'], b['z']])@g.turned(g.yaw).T+g.shift
     near(at(b), [0, 1.1, -.5], .004, 'the middle of the wall, in the coordinates of the room'); near([b['width'], b['yaw']+g.yaw, at(b)[1]-b['below'], at(b)[1]+b['above']], [1.2, 0, 0, 2], .01, 'width, direction, floor and top'); check(b['room'] == 'made-up' and b['kind'] == 'wall', 'it belongs to the saved room')
     h.menu(); front = [(x, y, -.52) for x in (-.12, .12) for y in (1.3, 1.5, 1.7)]; orange = lambda name, q=front: round(tint(save(h, name), q)); stand(h, 0, .8); v = orange('wall-far'); check(v < 40, f'1.3 m away: not visible ({v})'); stand(h, 0, .05); w = orange('wall-visible'); stand(h, 0, -.15); v = orange('wall-near'); check(v > 90 and v > w > 25, f'55 cm: faint ({w}), 35 cm: strong ({v})')
     stand(h, 0, 1.2); page(h, 'Room'); h.show('Mark a solid box', (900, 600)); h.click('Mark a solid box'); m = h.mark(); h.move(.3, look=(0, -20))
@@ -266,6 +266,21 @@ def guard_boundaries():
     with h.lock: h.right.a = False
     save(h, 'moving'); h.press('right', 'b'); h.wait('to settings', m); time.sleep(.3); near(at(boundaries(h)[1]), [1.05, .45, .3], .006, 'moved by a quarter of the movement'); h.show('##guard_on', (900, 600)); h.click('##guard_on'); time.sleep(.3); check(not boundaries(h)[1]['enabled'], 'switched off')
     h.menu(); stand(h, 1.05, .75, look=(0, -55)); v = orange('box-off', q); check(v < 40, f'then it does not show ({v})'); stand(h, 0, 1.4); page(h, 'Room'); h.show('Delete this boundary', (900, 600)); h.click('Delete this boundary'); time.sleep(.2); check(len(boundaries(h)) == 2, 'one press deletes nothing'); h.click('Press again to delete'); time.sleep(.3); check([b['name'] for b in boundaries(h)] == ['Wall'], 'the second one does')
+
+@test
+def guard_wall_row():
+    """walls in a row: each corner continues from the last, holding B takes one back, the first corner closes the row"""
+    h, g = with_guard(); page(h, 'Room'); h.show('Mark walls', (900, 600)); h.click('Mark walls'); h.wait('to foveation_settings'); h.move(.3, head=[0, 1.6, .6], look=(0, -10)); at = lambda b: np.array([b['x'], b['y'], b['z']])@g.turned(g.yaw).T+g.shift
+    def corner(x, y, z, walls): h.move(.3, right=[x, y, z]); time.sleep(.2); h.press('right', 'a'); time.sleep(.3); check(len(boundaries(h)) == walls, f'{walls} walls after the corner at {x}, {z}')
+    def hold(seconds):
+        with h.lock: h.right.b = True
+        time.sleep(seconds)
+        with h.lock: h.right.b = False
+        time.sleep(.3)
+    m = h.mark(); corner(-.6, 1.1, -.5, 0); corner(.6, 1.3, -.5, 1); corner(.6, 1.31, -.49, 1); corner(.3, 1, .1, 2); save(h, 'row'); hold(1.2); check(len(boundaries(h)) == 1 and not h.seen('to settings', m), 'holding B takes one wall back, and only one'); corner(.6, .9, .2, 2); corner(-.6, 1.2, .2, 3); save(h, 'closing'); corner(-.55, 1, -.45, 4); h.wait('to settings', m); time.sleep(.3)
+    b = boundaries(h); check([x['name'] for x in b] == ['Wall', 'Wall 2', 'Wall 3', 'Wall 4'], f"names {[x['name'] for x in b]}")
+    for x, middle, width in zip(b, ((0, -.5), (.6, -.15), (0, .2), (-.6, -.15)), (1.2, .7, 1.2, .7)): near(at(x)[[0, 2]], middle, .005, x['name']+' lies between its corners'); near([x['width'], at(x)[1]-x['below'], at(x)[1]+x['above']], [width, 0, 2], .01, 'its width, floor and top')
+    h.show('Mark walls', (900, 600)); m = h.mark(); h.click('Mark walls'); h.wait('to foveation_settings', m); h.move(.3, right=[1, 1.1, 0]); h.press('right', 'a'); time.sleep(.3); h.press('right', 'b'); h.wait('to settings', m); time.sleep(.3); check(len(boundaries(h)) == 4, 'one corner alone makes no wall')
 
 @test
 def guard_suggestions():

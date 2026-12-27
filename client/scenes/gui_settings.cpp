@@ -1145,7 +1145,7 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 		});
 	};
 	using shape = room_guard::boundary::shape;
-	add("##guard_wall", _("New wall"), _("Touch its two ends."), _("Mark a wall"), shape::wall);
+	add("##guard_wall", _("New walls"), _("Touch one corner after another: each one continues from the last."), _("Mark walls"), shape::wall);
 	add("##guard_box", _("New box"), _("Touch two front corners and the back of a desk, shelf or bed."), _("Mark a solid box"), shape::box);
 	add("##guard_edge", _("New edge"), _("Touch the two ends of a table edge, a step or a beam."), _("Mark an edge"), shape::edge);
 

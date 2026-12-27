@@ -155,6 +155,93 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 	};
 }
 
+// Walls in a row: every corner after the first saves a wall from the corner before. Returns true when the row is finished
+bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<passthrough_box(glm::vec3, glm::vec3)> & wall)
+{
+	constexpr float snap = 0.12; // metres to the first corner
+	constexpr XrTime long_press = 600'000'000;
+	auto & t = *guard_tool;
+	auto & config = application::get_config();
+	const auto buzz = [this](bool good) {
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, good ? 50'000'000 : 400'000'000, 0, 0.7);
+	};
+	const auto flat = [](glm::vec3 a, glm::vec3 b) {
+		return std::hypot(a.x - b.x, a.z - b.z);
+	};
+
+	t.top = std::clamp(t.top + top, t.bottom + 0.05f, 4.f);
+	t.bottom = std::clamp(t.bottom + bottom, -1.f, t.top - 0.05f);
+
+	bool done = false;
+	if (cancel)
+		t.cancel_since = now;
+	else if (t.cancel_since and not cancel_state)
+		done = true;
+	else if (t.cancel_since and now - *t.cancel_since > long_press and not t.points.empty())
+	{
+		// Take the last corner back, and the wall that ended there. Nothing else can change the list while this tool is open
+		if (t.points.size() > 1)
+		{
+			config.guard.selected = config.guard.boundaries.size() - 1;
+			spdlog::info("Wall taken back: {}", config.guard.current()->name);
+			config.guard.remove_current();
+			config.save();
+		}
+		t.points.pop_back();
+		t.full = false;
+		t.cancel_since.reset();
+		buzz(true);
+	}
+
+	// Back at the first corner: use exactly that one, and the row is complete
+	const bool closing = tip and t.points.size() > 2 and flat(*tip, t.points.front()) < snap;
+	const glm::vec3 corner = closing ? t.points.front() : tip.value_or(glm::vec3{0});
+	if (tip)
+		t.box = t.points.empty() ? passthrough_box::from_points(*tip, *tip, *tip, {.above = 0.01, .below = 0.01, .front = 0.01, .sides = 0.01}) : wall(t.points.back(), corner);
+	if (tip and ok and not t.cancel_since)
+	{
+		bool good = t.points.empty();
+		if (not good and t.box.width >= passthrough_box::min_width)
+		{
+			good = save_boundary("Wall", room_guard::boundary::shape::wall, t.box);
+			t.full = not good;
+		}
+		if (good)
+			t.points.push_back(corner);
+		buzz(good);
+		done = good and closing;
+	}
+
+	if (t.points.empty())
+		ImGui::TextUnformatted(_S("One end of the first wall, at any height"));
+	else if (closing)
+		ImGui::TextUnformatted(_S("Back at the first corner: A closes the row and finishes"));
+	else
+		ImGui::TextUnformatted(fmt::format(_F("The next corner. Walls so far: {}"), t.points.size() - 1).c_str());
+	ImGui::TextUnformatted(_S("Touch it with the front tip of the right controller, then press A"));
+	if (t.points.empty())
+		ImGui::TextUnformatted(_S("Press B to cancel"));
+	else
+		ImGui::TextUnformatted(_S("B: finish. Hold B: take the last corner back"));
+	if (t.full)
+		ImGui::TextUnformatted(fmt::format(_F("At most {} boundaries."), room_guard::max_boundaries).c_str());
+	ImGui::TextUnformatted(fmt::format(_F("Next wall: from {:.0f} to {:.0f} cm above the floor (left and right stick)"), t.bottom * 100, t.top * 100).c_str());
+	return done;
+}
+
+bool scenes::stream::save_boundary(const char * name, room_guard::boundary::shape kind, const passthrough_box & box)
+{
+	auto & config = application::get_config();
+	if (not config.guard.add(name, kind, box, config.boxes))
+		return false;
+	config.guard.options.boundaries = true;
+	config.save();
+	spdlog::info("Boundary saved: {}, {} of them", config.guard.current()->name, config.guard.boundaries.size());
+	if (plan)
+		plan->drop_known(config.guard.boundaries);
+	return true;
+}
+
 void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float predicted_display_period)
 {
 	using shape = room_guard::boundary::shape;
@@ -180,6 +267,7 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 		return application::read_action_float(action).value_or(std::pair{0, 0.f}).second * 0.5f * predicted_display_period;
 	};
 
+	std::optional<bool> closed; // empty: B closes it
 	ImGui::PushFont(nullptr, constants::gui::font_size_large);
 	if (not tip)
 		ImGui::TextUnformatted(_S("Hold the right controller where the headset can see it"));
@@ -216,7 +304,7 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 	}
 	else
 	{
-		// Corners: a wall and an edge have two, a box has three
+		// Corners: an edge has two, a box has three. Walls go on until the user ends them
 		const size_t corners = t.kind == shape::box ? 3 : 2;
 		const float floor = floor_plan() ? floor_plan()->floor + config.boxes.place.shift.y : 0;
 		const auto from = [&](glm::vec3 a, glm::vec3 b, std::optional<glm::vec3> back) {
@@ -236,20 +324,24 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 				back = a + side * 0.04f;
 			}
 			passthrough_box box = passthrough_box::from_points(a, b, *back, {.above = 0.02, .below = 0.02, .front = 0, .sides = 0});
-			if (t.kind != shape::edge)
+			if (t.kind == shape::wall)
 			{
-				box.below = std::max(box.origin.y - floor, 0.02f);
-				if (t.kind == shape::wall)
-					box.above = std::max(floor + 2 - box.origin.y, 0.02f);
+				// The touched height does not matter
+				box.above = floor + t.top - box.origin.y;
+				box.below = box.origin.y - floor - t.bottom;
 			}
+			else if (t.kind == shape::box)
+				box.below = std::max(box.origin.y - floor, 0.02f);
 			return box;
 		};
 
-		if (t.points.size() < corners)
+		if (t.kind == shape::wall)
+			closed = gui_wall_row(tip, ok, cancel, cancel_state, floor, stick(settings_adjust), stick(foveation_distance), predicted_display_time, [&](glm::vec3 a, glm::vec3 b) { return from(a, b, std::nullopt); });
+		else if (t.points.size() < corners)
 		{
 			const std::string what[] = {
-			        t.kind == shape::wall ? _("One end of the wall, at any height") : t.kind == shape::box ? _("One front corner, at the top") : _("One end of the edge"),
-			        t.kind == shape::wall ? _("The other end of the wall") : t.kind == shape::box ? _("The other front corner") : _("The other end of the edge"),
+			        t.kind == shape::box ? _("One front corner, at the top") : _("One end of the edge"),
+			        t.kind == shape::box ? _("The other front corner") : _("The other end of the edge"),
 			        _("Anywhere on the back edge"),
 			};
 			ImGui::Text("%d/%d  %s", int(t.points.size()) + 1, int(corners), what[t.points.size()].c_str());
@@ -280,15 +372,7 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 			ImGui::TextUnformatted(_S("Press A to save or B to cancel"));
 			if (ok)
 			{
-				const char * const name = t.kind == shape::wall ? "Wall" : t.kind == shape::box ? "Box" : "Edge";
-				if (config.guard.add(name, t.kind, t.box, config.boxes))
-				{
-					config.guard.options.boundaries = true;
-					config.save();
-					spdlog::info("Boundary saved: {}, {} of them", config.guard.current()->name, config.guard.boundaries.size());
-					if (plan)
-						plan->drop_known(config.guard.boundaries);
-				}
+				save_boundary(t.kind == shape::box ? "Box" : "Edge", t.kind, t.box);
 				next_gui_status = stream_tab::settings;
 				application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 50'000'000, 0, 0.7);
 			}
@@ -297,6 +381,6 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 	ImGui::PopFont();
 
 	// The tool is closed when the gui status changes
-	if (cancel)
+	if (closed.value_or(cancel))
 		next_gui_status = stream_tab::settings;
 }
