@@ -286,6 +286,18 @@ def guard_dots():
     page(h, 'Room'); save(h, 'lost-page'); h.click('It is right'); time.sleep(.3); h.menu(); time.sleep(.6); check(min(red('confirmed', near_)) > 110, 'after "It is right" they are back'); check(g.sent == 1, 'the floor plan was sent once')
 
 @test
+def guard_moving():
+    """only while the user moves: nothing in a seat, everything when they walk, and for a while after"""
+    h, g = with_guard([dict(name='Wall', x=0, y=1, z=-.5, width=2.)], boundaries=True, outline=True, outline_strength=.8, moving_only=True, moving_hold=3., show=2.); m = h.mark()
+    def seen(name): a = save(h, name).eye(0).astype(int); a = a[int(len(a)*.6):]; return int(((a[..., 0] > a[..., 2]+40) & (a[..., 0] > a[..., 1]+20)).sum())      # orange pixels in the lower part
+    h.move(1, head=[0, 1.6, .6], look=(0, -5), left=[-.2, 1, .7], right=[.2, 1, .7]); time.sleep(.3); a = seen('walked'); check(a > 1000, f'walking shows the wall ({a})'); time.sleep(1.5); a = seen('holds'); check(a > 1000, f'it stays after a stop ({a})')
+    h.wait('has not moved for a while', m); time.sleep(1.3); a = seen('still'); check(a < 50, f'then it goes ({a})'); k = h.mark()
+    for x, yaw in ((.05, 30), (-.04, -30), (.03, 10), (0, 0)): h.move(.8, head=[x, 1.6, .6], look=(yaw, -5))
+    check(not h.seen('the user moves', k), 'looking around in one place does not count'); a = seen('looked'); check(a < 50, f'and shows nothing ({a})')
+    h.move(.8, head=[.5, 1.6, .7]); h.wait('the user moves', k); time.sleep(.3); a = seen('again'); check(a > 1000, f'a step brings it back at once ({a})')
+    page(h, 'Room'); h.show('##guard_moving', (900, 600)); save(h, 'page'); time.sleep(4); [h.show(l, (900, 600)) for l in ('##guard_moving_speed', '##guard_moving_hold')]; h.show('##guard_moving', (900, 600)); h.click('##guard_moving'); time.sleep(.3); check(not h.config()['room_guard']['moving_only'], 'switched off'); h.menu(); time.sleep(4); a = seen('off'); check(a > 1000, f'then it always shows ({a})')
+
+@test
 def guard_outline():
     """a faint outline of the floor plan around the user"""
     h, g = with_guard(outline=True, outline_strength=.6); stand(h, 0, 0, look=(0, -35)); spots = [(x, .03, -2) for x in (-.5, -.3, .1, .3, .5)]; on = save(h, 'outline'); page(h, 'Room'); m = h.mark(); h.show('##guard_outline', (900, 600)); h.click('##guard_outline'); time.sleep(.2); h.menu(); time.sleep(.6); off = save(h, 'off')

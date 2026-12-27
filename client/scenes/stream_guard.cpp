@@ -36,6 +36,7 @@ namespace
 {
 // Kept between streams, for as long as the app runs
 room_guard::trust still_there;
+room_guard::motion moving;
 std::optional<room_guard::plan> plan;
 int room_off = 0; // how far off the room may be, in mm, 0: not known
 
@@ -79,6 +80,13 @@ bool scenes::stream::update_guard(XrTime now)
 
 	room_guard::body who = body_now(now);
 	still_there.update(seconds, stage_changes, who.parts[0]);
+	moving.update(seconds, who.parts[0], set.options.moving_speed);
+	if (const bool m = moving(seconds, set.options.moving_hold); m != set.moving)
+	{
+		set.moving = m;
+		if (set.options.moving_only)
+			spdlog::info("Room warnings: the user {}", m ? "moves" : "has not moved for a while");
+	}
 
 	if (auto p = guard_pc.take())
 	{
@@ -109,6 +117,8 @@ bool scenes::stream::update_guard(XrTime now)
 	const bool known = room.place_valid and still_there();
 	if (known)
 	{
+		if (not guard_known)
+			moving.wake(seconds); // show where they are
 		if (not guard_known)
 			spdlog::info("Room warnings: the place of the room is known");
 		guard_told = false;

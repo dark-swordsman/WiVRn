@@ -348,8 +348,68 @@ static void drawing()
 	CHECK(colour(1, 0, 0) == 0xff0000ff);
 }
 
+static void moving_about()
+{
+	// A minute at 72 pictures a second. Returns for how long it was seen as moving
+	const auto run = [](motion & m, double from, double seconds, auto && place, float hold = 0) {
+		int n = 0;
+		const int all = seconds * 72;
+		for (int i = 0; i < all; ++i)
+		{
+			const double t = from + i / 72.;
+			m.update(t, place(t - from), 0.25);
+			n += m(t, hold);
+		}
+		return n / 72.;
+	};
+	const glm::vec3 seat{1, 1.1, 2};
+	const auto sit = [&](double t) { return seat + glm::vec3(0.06 * std::sin(t * 2), 0.01 * std::sin(t * 5), 0.05 * std::sin(t * 1.3)); };
+	const auto look = [&](double t) { return seat + glm::vec3(0.03 * std::sin(t * 9), 0, 0); }; // shaking the head: fast, but back at once
+	const auto walk = [&](double t) { return seat + glm::vec3(0.6 * t, 0, 0); };
+	const auto sneak = [&](double t) { return seat + glm::vec3(0.1 * t, 0, 0); };
+	const auto rise = [&](double t) { return seat + glm::vec3(0, std::min(0.5 * t, 0.5), 0); };
+	{
+		motion m;
+		CHECK(run(m, 0, 60, sit) == 0 and run(m, 60, 10, look) == 0);
+	}
+	{
+		motion m;
+		CHECK(run(m, 0, 4, walk) > 3.4);
+	}
+	{
+		motion m;
+		CHECK(run(m, 0, 1, rise) > 0.4);
+	}
+	{
+		motion m;
+		CHECK(run(m, 0, 4, sneak) == 0 and run(m, 4, 20, sneak, 5) > 14); // every half metre counts
+	}
+	motion m;
+	run(m, 0, 2, walk);
+	CHECK(m(2 + 24, 25) and not m(2 + 26, 25)); // stays for the time that was set
+	run(m, 60, 1, [&](double) { return std::optional<glm::vec3>{}; });
+	CHECK(not m(61, 25));
+	m.wake(70);
+	CHECK(m(80, 25) and not m(96, 25));
+
+	set s;
+	box_set room;
+	s.options.moving_only = true;
+	s.moving = false;
+	for (int i = 0; i < 100; ++i)
+		s.update({}, room, 0.02);
+	CHECK(s.awake == 0);
+	s.update({}, room, 0.02, true); // the page shows everything
+	CHECK(s.awake > 0);
+	s.options.moving_only = false;
+	for (int i = 0; i < 10; ++i)
+		s.update({}, room, 0.02);
+	CHECK(s.awake == 1);
+}
+
 int main()
 {
+	moving_about();
 	distances();
 	floors();
 	old_walls();

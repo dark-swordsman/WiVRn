@@ -27,6 +27,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <iosfwd>
 #include <optional>
 #include <span>
@@ -57,6 +58,11 @@ struct settings
 	float boundaries_strength = 0.8;
 	float outline_strength = 0.25;
 	float outline_range = 3;
+
+	// Only while the user moves, see class motion. Nothing warns somebody who sits and reaches out quickly
+	bool moving_only = false;
+	float moving_speed = 0.25; // metres per second. Looking around and shifting in a seat were measured at up to 0.12, walking is over 0.5
+	float moving_hold = 25; // seconds after the last movement
 };
 
 struct boundary
@@ -101,6 +107,8 @@ struct set
 {
 	settings options;
 	std::vector<boundary> boundaries;
+	bool moving = true; // not saved: see motion
+	float awake = 1; // not saved: fades everything while the user does not move, see update()
 	size_t selected = 0;
 	bool cutout_chosen = false; // not saved: the menu shows a passthrough box instead, box_set::selected
 
@@ -165,6 +173,31 @@ private:
 	std::optional<std::pair<double, glm::vec3>> last;
 	std::optional<double> lost_since;
 	double last_call = 0;
+};
+
+// Does the user move about, or only look around? From the head alone, up and down as well
+class motion
+{
+public:
+	static constexpr double window = 0.5; // seconds: a head that turns is quick, but gets nowhere
+	static constexpr float creep = 0.5; // metres from where it came to rest: slow steps count in the end
+
+	// Show everything for a while, for example when the room was found
+	void wake(double now)
+	{
+		until_from = now;
+	}
+	// head: empty while tracking is lost
+	void update(double now, std::optional<glm::vec3> head, float speed);
+	bool operator()(double now, float hold) const
+	{
+		return until_from and now - *until_from <= hold;
+	}
+
+private:
+	std::deque<std::pair<double, glm::vec3>> path;
+	std::optional<glm::vec3> rest;
+	std::optional<double> until_from;
 };
 
 // The floor plan from the PC

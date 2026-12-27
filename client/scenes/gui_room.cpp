@@ -590,6 +590,12 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 	toggle("##guard_boundaries", _("Walls, boxes and edges"), _("Show them when you come near."), o.boundaries, so.boundaries);
 	toggle("##guard_dots", _("Warning dots"), _("Red circles on real things from your room scan, when you or your hands come near."), o.dots, so.dots);
 	toggle("##guard_outline", _("Room outline"), _("Faint lines on the floor around walls and furniture, to find your way."), o.outline, so.outline);
+	toggle("##guard_moving", _("Only while you move"), _("Hides walls, dots and the outline when you stay in one place, also those that are set to always. Reaching out from there shows nothing. Cutouts stay."), o.moving_only, so.moving_only);
+	if (o.moving_only)
+	{
+		slider("##guard_moving_speed", _("Moving is faster than"), _("Of your head. Looking around in a seat stays under about 12, walking is over 50."), &room_guard::settings::moving_speed, 100, 10, 100, "%d cm/s");
+		slider("##guard_moving_hold", _("Stays after you stop"), "", &room_guard::settings::moving_hold, 1, 0, 120, "%d s");
+	}
 	slider("##guard_show", _("Appears at"), _("Distance over the floor from your head or a hand. Each thing can have its own."), &room_guard::settings::show, 100, 20, 200, "%d cm");
 	slider("##guard_full", _("Full strength at"), "", &room_guard::settings::full, 100, 0, 150, "%d cm");
 	slider("##guard_above", _("Reach upwards"), _("Things higher than this above a hand or your eyes don't count: a lamp warns only when you reach for it."), &room_guard::settings::above, 100, 0, 150, "%d cm");

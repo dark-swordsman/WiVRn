@@ -194,14 +194,15 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 
 	if (not loaded.empty() and loaded == room.room)
 	{
-		if ((o.outline or moved) and line_count)
+		// Fades out when the user has not moved for a while
+		if ((moved or (o.outline and set.awake > 0)) and line_count)
 		{
 			const float range = moved ? std::max(o.outline_range, 4.f) : o.outline_range;
-			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {range, range / 2, moved ? 1.f : o.outline_strength, 0.3}, true});
+			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {range, range / 2, moved ? 1.f : o.outline_strength * set.awake, 0.3}, true});
 		}
-		if (o.dots and not moved)
+		if (o.dots and not moved and set.awake > 0)
 			for (const auto & [first, count]: dots.near(who, o.show))
-				fixed_draws.push_back({first, count, {o.show, o.full, o.dots_strength, o.above}});
+				fixed_draws.push_back({first, count, {o.show, o.full, o.dots_strength * set.awake, o.above}});
 	}
 
 	const auto add = [&](const passthrough_box & box, uint32_t colour, glm::vec4 fade) {

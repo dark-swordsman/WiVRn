@@ -101,6 +101,7 @@ Everything the user marked is one list: walls, solid boxes and edges warn, cutou
 
 **A help for moving around, not a safety system: the headset's own boundary stays on.** They only know the room as it was recorded. All of it is off until chosen, on the page "Room". While all three switches are off, nothing is computed, drawn or asked from the PC.
 
+- **Only while the user moves** (`room_guard.moving_only`, off by default): `motion` in `room_guard.h` looks at the head alone. More than `moving_speed` (0.25 m/s) from where it was half a second ago, or half a metre from where it came to rest, counts as moving, and everything stays for `moving_hold` seconds (25) after that. Boundaries set to "Always" are hidden too, cutouts are not. Hands do not count: with this on, nothing warns somebody who reaches out from a seat.
 - **Warning dots:** red circles on surfaces of the saved room, from the floor plan.
 - **Boundaries:** walls, boxes and edges placed by the user, or suggested by the PC and accepted one by one. They are kept in the coordinates of the saved room, so they follow every find. When a new recording is saved as the room, they move along if the old room was found in the same run of the app; otherwise they stay with the old room and are not shown.
 - **Outline:** faint lines on the floor.

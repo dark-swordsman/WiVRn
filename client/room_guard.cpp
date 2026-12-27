@@ -41,6 +41,7 @@ constexpr std::pair<const char *, bool settings::*> switches[] = {
         {"boundaries", &settings::boundaries},
         {"outline", &settings::outline},
         {"suggestions", &settings::suggestions},
+        {"moving_only", &settings::moving_only},
 };
 
 struct number_field
@@ -57,6 +58,8 @@ constexpr number_field numbers[] = {
         {"boundaries_strength", &settings::boundaries_strength, 0, 1},
         {"outline_strength", &settings::outline_strength, 0, 1},
         {"outline_range", &settings::outline_range, 0.5, 20},
+        {"moving_speed", &settings::moving_speed, 0.05, 3},
+        {"moving_hold", &settings::moving_hold, 0, 600},
 };
 
 constexpr std::pair<const char *, float & (*)(passthrough_box &)> box_fields[] = {
@@ -170,8 +173,31 @@ void update_boxes(std::vector<named_box> & boxes, const body & who, const settin
 	}
 }
 
+void motion::update(double now, std::optional<glm::vec3> head, float speed)
+{
+	// After a gap, the way in between is not known
+	if (not path.empty() and (now < path.back().first or now - path.back().first > window))
+		path.clear();
+	if (not head)
+		return;
+	path.emplace_back(now, *head);
+	while (path.size() > 2 and now - path[1].first >= window)
+		path.pop_front();
+	if (not rest)
+		rest = head;
+	const double passed = now - path.front().first;
+	const bool fast = passed >= window * 0.8 and glm::distance(path.front().second, *head) > speed * passed;
+	if (fast or glm::distance(*rest, *head) > creep)
+	{
+		rest = head;
+		until_from = now;
+	}
+}
+
 void set::update(const body & who, const box_set & room, float seconds, bool everything)
 {
+	const float target = everything or moving or not options.moving_only ? 1 : 0;
+	awake += std::clamp(target - awake, -seconds, seconds * 8);
 	for (auto & b: boundaries)
 	{
 		if (not here(b, room))
@@ -193,6 +219,8 @@ void set::update(const body & who, const box_set & room, float seconds, bool eve
 			const float full = options.full * show / options.show;
 			want = std::isinf(show) ? 1 : std::clamp(1 - (d - full) / std::max(show - full, 0.01f), 0.25f, 1.f);
 		}
+		if (target == 0)
+			want = 0;
 		// Quick to appear, slower to go
 		const float step = seconds * (want > b.light ? 8 : 3);
 		b.light += std::clamp(want - b.light, -step, step);
