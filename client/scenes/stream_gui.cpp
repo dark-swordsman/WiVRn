@@ -447,9 +447,9 @@ wivrn::gui::settings_context scenes::stream::make_settings_context()
 			        next_gui_status = stream_tab::foveation_settings;
 		        } },
 	        .show_room = [this] {
-		        tool = room_tool{.what = room_tool::kind::room};
+		        tool = room_tool{.what = room_tool::kind::room, .stage_changes = stage_changes};
 		        if (const auto * b = application::get_config().boxes.current())
-			        tool->box = b->box;
+			        tool->start = tool->box = b->box;
 		        spdlog::info("scanview start");
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .save_scanned_room = [this] {
@@ -757,6 +757,16 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 	if (aim)
 		tip = aim->first + glm::mat3_cast(aim->second) * input->offset[xr::spaces::aim_right].first;
 
+	if (t.what == room_tool::kind::room)
+	{
+		ImGui::PushFont(nullptr, constants::gui::font_size_large);
+		if (not tip)
+			ImGui::TextUnformatted(_S("Hold the right controller where the headset can see it"));
+		adjust_room(predicted_display_time, predicted_display_period, aim, tip);
+		ImGui::PopFont();
+		return;
+	}
+
 	const bool ok_state = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
 	const bool ok = ok_state and not t.ok_held;
@@ -801,17 +811,7 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 				float turn = 0;
 				if (std::hypot(a.x, a.z) > 0.3f and std::hypot(b.x, b.z) > 0.3f)
 					turn = std::remainder(std::atan2(-b.x, -b.z) - std::atan2(-a.x, -a.z), float(2 * M_PI)) * speed;
-				if (t.what == room_tool::kind::room)
-				{
-					// Turn everything around the controller, so what is close to it stays close
-					const glm::mat3 r = glm::mat3_cast(glm::angleAxis(turn, glm::vec3{0, 1, 0}));
-					const glm::vec3 pivot = aim->first;
-					t.moved.shift = r * (t.moved.shift - pivot) + pivot + shift;
-					t.moved.yaw += turn;
-					t.box.origin = r * (t.box.origin - pivot) + pivot + shift;
-				}
-				else
-					t.box.origin += shift;
+				t.box.origin += shift;
 				t.box.yaw += turn;
 			}
 			t.grab = aim;
@@ -820,30 +820,19 @@ void scenes::stream::gui_room_tool(XrTime predicted_display_time, float predicte
 			t.grab.reset();
 
 		auto & config = application::get_config();
-		auto * selected = config.boxes.current(); // may be missing for kind::room
+		auto * selected = config.boxes.current();
 		const passthrough_box old = selected ? selected->box : t.box;
 		const glm::vec3 d = t.box.origin - old.origin;
-		if (t.what == room_tool::kind::room)
-		{
-			ImGui::TextUnformatted("Blue-green dots: details. Orange dots: surfaces");
-			ImGui::TextUnformatted("Hold A and move the right controller: the saved room follows slowly");
-			ImGui::TextUnformatted(wivrn::gui::pc_recorder_status().value_or("PC recorder: not running").c_str());
-		}
-		else
-			ImGui::TextUnformatted("Hold A and move the right controller: the box follows slowly");
+		ImGui::TextUnformatted("Hold A and move the right controller: the box follows slowly");
 		ImGui::TextUnformatted(fmt::format("Moved {:.1f} cm, turned {:.1f} degrees", glm::length(d) * 100, glm::degrees(t.box.yaw - old.yaw)).c_str());
 		ImGui::TextUnformatted("B: save and close");
 		if (cancel)
 		{
-			if (t.what == room_tool::kind::room and (glm::length(t.moved.shift) > 0.0005f or std::abs(t.moved.yaw) > 0.0002f))
-				spdlog::info("scanshift {:.6f} {:.5f} {:.5f} {:.5f}", t.moved.yaw, t.moved.shift.x, t.moved.shift.y, t.moved.shift.z);
 			const bool changed = glm::length(d) > 0.0005f or std::abs(t.box.yaw - old.yaw) > 0.0005f;
 			// The PC looks for patterns in the corrections of the box it knows
 			if (selected and selected->piano and changed)
 				spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", old.origin.x, old.origin.y, old.origin.z, old.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
-			if (t.what == room_tool::kind::room)
-				config.boxes.moved_by_hand({t.moved.yaw, t.moved.shift});
-			else if (selected and changed)
+			if (selected and changed)
 				config.boxes.set_box(*selected, t.box);
 			config.save();
 		}
@@ -1291,7 +1280,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
 				ImGui::Text(scan->find ? "Finding your room in %d" : scan->add ? "Adding to your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
-					ImGui::TextUnformatted("Look around until the controllers buzz");
+					ImGui::TextUnformatted("Look around slowly, in all directions. The bar at the bottom grows from red to green.\nFrom the white mark on (about 5 cm, the controllers buzz) A takes it.\nIt ends by itself when it can't get much better");
 				else
 					ImGui::TextUnformatted(scan->add ? "Go to the new part, or closer to what needs more detail. Surfaces turn blue as they are measured.\nPress A when you are done" : "Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
 				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");

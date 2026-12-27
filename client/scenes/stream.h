@@ -231,6 +231,10 @@ private:
 		bool cancel_held = true;
 		bool ok_held = true;
 		bool find = false; // short recording, to find the saved room
+		int match = 0; // how far off the room may be, in mm, from the PC while it is looking. 0: nothing heard, -1: not recognised yet
+		XrTime match_time = 0; // last look at it
+		bool good = false; // it was good enough once, the user knows
+		XrTime taking = 0; // the user is happy with it, or the time is over: waiting for the final answer
 		bool automatic = false; // started without the user asking
 		bool add = false; // becomes a part of the saved room
 		bool jumped = false; // the headset moved its coordinates during the recording
@@ -265,7 +269,15 @@ private:
 		};
 		kind what = kind::box;
 		bool painting = false;
-		scan_paint::offset moved; // kind::room
+		// kind::room
+		scan_paint::offset moved;
+		std::vector<room_edit::touch> touched; // corners, map: in our coordinates before the room was moved
+		std::vector<std::pair<scan_paint::offset, std::vector<room_edit::touch>>> before; // for undo
+		std::optional<glm::vec3> corner; // the one next to the controller, like touched
+		::passthrough_box start; // the box before
+		uint32_t stage_changes = 0;
+		bool trigger_held = true, stick_held = true, holding = false;
+		std::optional<XrTime> cancel_since;
 		int point = 1;
 		int confirm = 0; // this point was touched far from its saved place: ask once
 		std::string message;
@@ -345,6 +357,9 @@ private:
 	std::optional<room_editor> editor;
 	bool back_to_editor = false; // when marking something new is finished
 	void open_editor();
+	void adjust_room(XrTime now, float period, std::optional<std::pair<glm::vec3, glm::quat>> aim, std::optional<glm::vec3> tip);
+	std::vector<glm::vec3> room_corners() const;
+	std::vector<room_guard::mark> adjust_marks() const;
 	void close_editor();
 	bool update_editor(XrTime now, float period); // true if the controllers belong to the window
 	std::vector<room_editor::thing> editor_things() const;
@@ -370,7 +385,7 @@ private:
 	bool guard_known = false; // place of the room, in the last frame
 	bool guard_told = false; // the user knows that there are no warnings
 	const room_guard::plan * floor_plan() const;
-	void guard_room_found();
+	void guard_room_found(int off = 0); // off: how far it may be off, in mm, 0: not known
 	bool update_guard(XrTime now); // false if there is nothing to draw
 	void draw_guard(uint32_t view, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrPosef, view_count> & eyes);
 	wivrn::gui::guard_context guard_settings();

@@ -112,6 +112,11 @@ int main()
 		all.add({.dx = {0, 0, 0, 1}, .eye = {float(i), 0, 0, 0}});
 	CHECK(all.active() and all.extra_count == 7 and all.first.eye.x == 0 and all.extra[6].eye.x == 7);
 
+	using box = passthrough_box;
+	CHECK(box::match_shown(-1) == 0 and box::match_shown(0) == 0 and box::match_shown(2000) == 0 and box::match_shown(20) == 1 and box::match_shown(1) == 1);
+	CHECK(std::abs(box::match_shown(box::good_match) - 0.66) < 0.005); // the mark in the shader
+	CHECK(box::scan_uniform(5).d0.w == 0 and box::scan_uniform(5, 0).d0.w == 1 and box::scan_uniform(5, 1).d0.w == 2);
+
 	printf("%d inside points, %d outside rays, %d of 2000 boxes out of view, %d failures\n", hits, misses, out_of_view, failures);
 	return failures != 0 or hits < 1000 or misses < 1000 or out_of_view < 200;
 }

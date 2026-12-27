@@ -37,6 +37,7 @@ namespace
 // Kept between streams, for as long as the app runs
 room_guard::trust still_there;
 std::optional<room_guard::plan> plan;
+int room_off = 0; // how far off the room may be, in mm, 0: not known
 
 } // namespace
 
@@ -46,8 +47,9 @@ const room_guard::plan * scenes::stream::floor_plan() const
 	return plan and room.place_valid and plan->room == room.room ? &*plan : nullptr;
 }
 
-void scenes::stream::guard_room_found()
+void scenes::stream::guard_room_found(int off)
 {
+	room_off = off;
 	still_there.found();
 }
 
@@ -103,6 +105,7 @@ bool scenes::stream::update_guard(XrTime now)
 	}
 
 	const bool page = gui_status == stream_tab::settings and current_settings_page == settings_page::room;
+	const bool adjusting = tool and tool->what == room_tool::kind::room;
 	const bool known = room.place_valid and still_there();
 	if (known)
 	{
@@ -125,8 +128,18 @@ bool scenes::stream::update_guard(XrTime now)
 	}
 	guard_known = known;
 
-	if (room.place_valid and (page or set.options.dots or set.options.outline) and not floor_plan() and not scan and wivrn::gui::pc_recorder_status())
+	if (room.place_valid and (page or adjusting or set.options.dots or set.options.outline) and not floor_plan() and not scan and wivrn::gui::pc_recorder_status())
 		guard_pc.want(seconds);
+
+	const auto load_plan = [&] {
+		if (not guard)
+			guard.emplace(device, defoveator->get_renderpass());
+		if (const auto * p = floor_plan(); p and guard_shown != p->room)
+		{
+			guard->set_plan(*p);
+			guard_shown = p->room;
+		}
+	};
 
 	// The scanner must not see them. While something is touched or moved, only what belongs to it is shown
 	if (editor and not scan)
@@ -136,6 +149,18 @@ bool scenes::stream::update_guard(XrTime now)
 		const auto marks = editor_marks();
 		static const std::vector<room_guard::boundary> none;
 		return guard->prepare(set, room, who, true, none, std::nullopt, &marks);
+	}
+	if (adjusting and room.place_valid and not scan)
+	{
+		// All of it at the place the user is moving it to
+		const level_pose place = level_pose{tool->moved.yaw, tool->moved.shift} * room.place;
+		for (auto & p: who.parts)
+			if (p)
+				p = place.inverse()(*p);
+		load_plan();
+		const auto marks = adjust_marks();
+		static const std::vector<room_guard::boundary> none;
+		return guard->prepare(set, room, who, true, none, std::nullopt, &marks, &place);
 	}
 	if (scan or tool or marking or not room.place_valid or (not known and not page and not guard_tool) or not(set.any() or page or guard_tool))
 		return false;
@@ -148,13 +173,7 @@ bool scenes::stream::update_guard(XrTime now)
 	const bool everything = page or guard_tool;
 	set.update(who, room, passed, everything);
 
-	if (not guard)
-		guard.emplace(device, defoveator->get_renderpass());
-	if (const auto * p = floor_plan(); p and guard_shown != p->room)
-	{
-		guard->set_plan(*p);
-		guard_shown = p->room;
-	}
+	load_plan();
 	static const std::vector<room_guard::boundary> none;
 	return guard->prepare(set, room, who, everything, page and plan and set.options.suggestions ? plan->suggestions : none, guard_suggestion);
 }
@@ -171,6 +190,7 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 	return {
 	        .place_known = application::get_config().boxes.place_valid,
 	        .trusted = still_there(),
+	        .off = room_off,
 	        .plan = floor_plan(),
 	        .floor = floor_plan() ? floor_plan()->floor + application::get_config().boxes.place.shift.y : 0,
 	        .user = head ? std::optional(level_pose{.yaw = std::atan2(-ahead.x, -ahead.z), .shift = head->first}) : std::nullopt,
@@ -181,6 +201,7 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 		        spdlog::info("Room warnings: the user says that the room is in the right place");
 		        still_there.found(); },
 	        .find = [this] { start_scan(true, false); },
+	        .adjust = make_settings_context().show_room,
 	        .add_scan = [this] { start_scan(false, false, true); },
 	        .added = [&] {
 		        int added = 0;
@@ -446,4 +467,222 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 	// The tool is closed when the gui status changes
 	if (closed.value_or(cancel))
 		next_gui_status = stream_tab::settings;
+}
+
+// Corners of everything that was marked, in our coordinates, as if the room had not been moved yet
+std::vector<glm::vec3> scenes::stream::room_corners() const
+{
+	using shape = room_guard::boundary::shape;
+	auto & config = application::get_config();
+	std::vector<glm::vec3> res;
+	if (not config.boxes.place_valid)
+		return res;
+	for (const auto & b: config.guard.boundaries)
+		if (config.guard.here(b, config.boxes))
+		{
+			auto box = b.box;
+			config.boxes.place.move(box);
+			std::ranges::copy(room_edit::corners(box, b.kind == shape::wall ? room_edit::shape::wall : b.kind == shape::edge ? room_edit::shape::edge : room_edit::shape::box), std::back_inserter(res));
+		}
+	for (const auto & b: config.boxes.boxes())
+		if (b.anchored and b.box.valid())
+			std::ranges::copy(room_edit::corners(b.box, room_edit::shape::cutout), std::back_inserter(res));
+	return res;
+}
+
+// In room coordinates: the room is drawn where the user has moved it
+std::vector<room_guard::mark> scenes::stream::adjust_marks() const
+{
+	const auto & t = *tool;
+	auto & config = application::get_config();
+	const auto to_room = config.boxes.place.inverse();
+	std::vector<room_guard::mark> res;
+	for (const auto & b: config.guard.boundaries)
+		if (config.guard.here(b, config.boxes))
+			room_guard::draw(res, b.box, room_guard::colour(1, 0.45, 0, b.enabled ? 0.8 : 0.4), false);
+	for (const auto & b: config.boxes.boxes())
+		if (b.anchored and b.box.valid())
+		{
+			auto box = b.box;
+			to_room.move(box);
+			room_guard::draw(res, box, room_guard::colour(0.25, 0.65, 1, 0.8), false);
+		}
+	// If there are too many lines, the dots must not be the ones that are missing
+	constexpr size_t most = guard_view::max_moving - 100;
+	if (res.size() > most)
+		res.resize(most);
+	const auto dot = [&](glm::vec3 p, float size, uint32_t colour) {
+		p = to_room(p);
+		res.push_back({p, size, p, colour});
+	};
+	for (size_t i = 0; i < std::min<size_t>(t.touched.size(), 50); ++i)
+		dot(t.touched[i].map, 0.04, room_guard::colour(0.1, 1, 0.25));
+	if (t.corner)
+		dot(*t.corner, 0.05, room_guard::colour(1, 1, 1));
+	return res;
+}
+
+// Moving the whole room by hand: hold the grip (or A) and it follows slowly, or touch corners that were marked
+void scenes::stream::adjust_room(XrTime now, float period, std::optional<std::pair<glm::vec3, glm::quat>> aim, std::optional<glm::vec3> tip)
+{
+	auto & t = *tool;
+	auto & config = application::get_config();
+	const auto buzz = [this](float strength, XrDuration duration = 50'000'000) {
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, duration, 0, strength);
+	};
+	if (t.stage_changes != stage_changes)
+	{
+		// What was done so far belongs to other coordinates
+		show_toast(_("The headset moved its coordinates: find your room again"), true);
+		next_gui_status = stream_tab::settings;
+		return;
+	}
+	const auto remember = [&] {
+		if (t.before.size() >= 50)
+			t.before.erase(t.before.begin());
+		t.before.push_back({t.moved, t.touched});
+	};
+	const auto turn_around = [&](glm::vec3 pivot, float turn, glm::vec3 shift) {
+		t.moved.shift = room_edit::turn(turn) * (t.moved.shift - pivot) + pivot + shift;
+		t.moved.yaw += turn;
+	};
+
+	const bool ok = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
+	if (not ok)
+		t.ok_held = false;
+	const float squeeze = application::read_action_float(get_action("right_squeeze").first).value_or(std::pair{0, 0.f}).second;
+	const bool hold = (ok and not t.ok_held) or squeeze > (t.holding ? 0.4f : 0.7f);
+	if (hold and aim)
+	{
+		// At a quarter of the speed of the controller, which makes small moves easy. Heights stay
+		constexpr float speed = 0.25;
+		if (not t.holding)
+			remember();
+		else if (t.grab)
+		{
+			glm::vec3 shift = (aim->first - t.grab->first) * speed;
+			shift.y = 0;
+			const glm::vec3 a = t.grab->second * glm::vec3{0, 0, -1}, b = aim->second * glm::vec3{0, 0, -1};
+			float turn = 0;
+			if (std::hypot(a.x, a.z) > 0.3f and std::hypot(b.x, b.z) > 0.3f)
+				turn = std::remainder(std::atan2(-b.x, -b.z) - std::atan2(-a.x, -a.z), float(2 * M_PI)) * speed;
+			// Around the controller, so what is close to it stays close
+			turn_around(aim->first, turn, shift);
+			t.touched.clear();
+		}
+		t.holding = true;
+		t.grab = aim;
+	}
+	else
+	{
+		t.grab.reset();
+		if (not hold)
+			t.holding = false;
+	}
+
+	const auto stick = application::read_action_vec2(get_action("right_scroll").first).value_or(std::pair{0, XrVector2f{0, 0}}).second;
+	const auto live = [](float v) { return std::abs(v) < 0.3f ? 0 : v; };
+	const float x = live(stick.x), y = live(stick.y);
+	if (not hold and (x != 0 or y != 0))
+	{
+		if (not t.stick_held)
+			remember();
+		t.stick_held = true;
+		const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now);
+		// Mostly one direction at a time: 3 degrees or 4 cm in a second
+		if (std::abs(x) > std::abs(y))
+		{
+			if (head)
+				turn_around(head->first, -x * glm::radians(3.f) * period, {0, 0, 0});
+			t.touched.clear();
+		}
+		else
+			t.moved.shift.y += y * 0.04f * period;
+	}
+	else if (x == 0 and y == 0)
+		t.stick_held = false;
+
+	const level_pose moved{t.moved.yaw, t.moved.shift};
+	t.corner.reset();
+	if (tip and not hold)
+	{
+		// Seen from above: the height at which a wall is touched does not matter
+		float best = 0.4;
+		for (const auto & c: room_corners())
+		{
+			const glm::vec3 q = moved(c);
+			if (const float d = std::hypot(q.x - tip->x, q.z - tip->z) + 0.1f * std::abs(q.y - tip->y); d < best)
+			{
+				best = d;
+				t.corner = c;
+			}
+		}
+	}
+	const bool trigger = application::read_action_float(get_action("right_trigger").first).value_or(std::pair{0, 0.f}).second > constants::gui::trigger_click_thd;
+	if (trigger and not t.trigger_held)
+	{
+		if (t.corner)
+		{
+			remember();
+			std::erase_if(t.touched, [&](const auto & p) { return glm::distance(p.map, *t.corner) < 0.01f; });
+			t.touched.push_back({*t.corner, *tip});
+			std::tie(t.moved.yaw, t.moved.shift) = room_edit::fit(t.touched, t.moved.yaw, t.moved.shift);
+			spdlog::info("Room adjusted by a touch, {} so far", t.touched.size());
+			t.message.clear();
+			buzz(0.7);
+		}
+		else
+		{
+			t.message = _("No marked corner within 40 cm of the controller");
+			buzz(1, 400'000'000);
+		}
+	}
+	t.trigger_held = trigger;
+
+	// B: a short press saves, a long one takes the last change back
+	const bool cancel = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
+	bool done = false;
+	if (cancel and not t.cancel_held)
+		t.cancel_since = now;
+	else if (t.cancel_since and not cancel)
+		done = true;
+	else if (t.cancel_since and now - *t.cancel_since > 600'000'000)
+	{
+		t.cancel_since.reset();
+		if (not t.before.empty())
+		{
+			std::tie(t.moved, t.touched) = t.before.back();
+			t.before.pop_back();
+			spdlog::info("Room adjustment: undone");
+			buzz(0.7);
+		}
+	}
+	t.cancel_held = cancel;
+
+	const level_pose by{t.moved.yaw, t.moved.shift};
+	t.box = t.start;
+	by.move(t.box);
+
+	const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now);
+	ImGui::TextUnformatted(_S("Grip: hold it and move, the whole room follows slowly"));
+	ImGui::TextUnformatted(_S("Right stick: turn it, or move it up and down"));
+	ImGui::TextUnformatted(t.touched.empty() ? _S("Trigger: touch a real corner that you marked, the room jumps there") : t.touched.size() == 1 ? _S("Now touch another one, far away: that corrects the turn") : fmt::format(_F("Corners touched: {}. More make it better"), t.touched.size()).c_str());
+	ImGui::TextUnformatted(_S("B: save and close. Hold B: undo"));
+	ImGui::TextUnformatted(fmt::format(_F("Moved {:.1f} cm, turned {:.1f} degrees"), head ? glm::distance(by(head->first), head->first) * 100 : 0, glm::degrees(t.moved.yaw)).c_str());
+	ImGui::TextUnformatted(t.message.empty() ? wivrn::gui::pc_recorder_status().value_or(_("PC recorder: not running")).c_str() : t.message.c_str());
+
+	if (not done)
+		return;
+	if (glm::length(t.moved.shift) > 0.0005f or std::abs(t.moved.yaw) > 0.0002f)
+	{
+		spdlog::info("scanshift {:.6f} {:.5f} {:.5f} {:.5f}", t.moved.yaw, t.moved.shift.x, t.moved.shift.y, t.moved.shift.z);
+		// The PC looks for patterns in the corrections of the box it knows
+		if (const auto * b = config.boxes.current(); b and b->piano)
+			spdlog::info("scanadjust {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f} {:.5f}", b->box.origin.x, b->box.origin.y, b->box.origin.z, b->box.yaw, t.box.origin.x, t.box.origin.y, t.box.origin.z, t.box.yaw);
+		config.boxes.moved_by_hand(by);
+		if (config.boxes.place_valid)
+			guard_room_found();
+		config.save();
+	}
+	next_gui_status = stream_tab::settings;
 }

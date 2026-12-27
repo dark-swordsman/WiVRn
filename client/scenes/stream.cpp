@@ -1486,6 +1486,14 @@ void scenes::stream::check_saved_room()
 	}
 }
 
+// "<number> <mm>": how far off the room may be by now, while the PC is looking and with its answer. 0: not known, -1: not recognised yet
+static int room_match(int64_t wanted)
+{
+	long long id = 0;
+	int mm = 0;
+	return sscanf(pc_property("debug.roomscan.match").c_str(), "%lld %d", &id, &mm) == 2 and id == wanted ? mm : 0;
+}
+
 void scenes::stream::check_found_room()
 {
 	if (boxes_stage != stage_changes)
@@ -1523,8 +1531,9 @@ void scenes::stream::check_found_room()
 	if (auto p = room_place(id))
 		std::tie(room, place) = *p;
 	const auto unsure = config.boxes.found(room, place, box);
+	const int off = std::max(room_match(id), 0);
 	if (place)
-		guard_room_found();
+		guard_room_found(off);
 	shared_boxes.clear(); // the recorder may have been restarted: tell it again
 	if (not scan or not scan->automatic)
 		config.box_enabled = true;
@@ -1537,7 +1546,13 @@ void scenes::stream::check_found_room()
 		// Close the menu: nothing is under the pointer when the trigger is pressed next
 		next_gui_status = scan->automatic ? scan->back : stream_tab::hidden;
 		scan.reset();
-		if (unsure.empty())
+		if (off > passthrough_box::good_match)
+		{
+			show_toast(fmt::format(_F("Room found, but it may be about {} cm off.\nPress both thumbsticks to find it again or to adjust it"), (off + 5) / 10), true);
+			current_settings_page = settings_page::room;
+			stored_gui_status = stream_tab::settings;
+		}
+		else if (unsure.empty())
 			show_toast(_("Room found, the boxes are back in place"));
 		else
 			show_toast(fmt::format(_F("Room found. Check the place of \"{}\":\nit was marked before the room was known"), unsure[0]), true);
@@ -1604,7 +1619,7 @@ bool scenes::stream::update_scan(XrTime now)
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
 		pending_stage = stage_changes;
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : scan->add ? "add" : "scan");
+		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find meter" : scan->add ? "add" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
@@ -1633,18 +1648,42 @@ bool scenes::stream::update_scan(XrTime now)
 
 	const bool ok_state = application::read_action_bool(foveation_ok).value_or(std::pair{0, false}).second;
 	const bool stop = ok_state and not scan->ok_held and scan->started and not scan->find;
+	const bool wanted = ok_state and not scan->ok_held and scan->started and scan->find and not scan->taking;
 	scan->ok_held = ok_state;
 
-	if (now >= scan->end or stop)
+	if (scan->find and scan->started and now - scan->match_time > 100'000'000)
 	{
+		scan->match_time = now;
+		scan->match = room_match(pending_room);
+		if (scan->match > 0 and scan->match <= passthrough_box::good_match and not scan->good)
+		{
+			scan->good = true;
+			spdlog::info("The room lines up to about {} mm, good enough", scan->match);
+			buzz(0.5);
+		}
+	}
+	// The answer comes a moment after the end. The PC needs a picture from after it, so the strip stays until then
+	if (scan->find and not scan->taking and scan->match > 0 and (now >= scan->end or (wanted and scan->match <= passthrough_box::good_match)))
+	{
+		scan->taking = now;
 		spdlog::info("scanrec stop {}", now + boot_clock_offset());
-		if (scan->automatic)
+	}
+	else if (wanted)
+		application::haptic_start(get_action("right_haptic").first, XR_NULL_PATH, 400'000'000, 0, 0.3); // not yet
+	if (scan->taking and now - scan->taking < 10'000'000'000)
+		return false;
+
+	if (now >= scan->end or stop or scan->taking)
+	{
+		if (not scan->taking)
+			spdlog::info("scanrec stop {}", now + boot_clock_offset());
+		if (scan->automatic or scan->taking)
 			show_toast(_("Your room was not found. \"Find my room\" in the WiVRn window tries again"));
 		// Messages are only visible while the window is closed
-		const bool message = scan->jumped or (not scan->find and not stop);
+		const bool message = scan->jumped or scan->taking or (not scan->find and not stop);
 		if (scan->jumped)
 			show_toast("The headset moved its coordinates during the recording: record again", true);
-		else if (message)
+		else if (message and not scan->find)
 			show_toast(fmt::format("The recording ended after {} minutes, the longest possible. It is kept", recording_limit::minutes), true);
 		scan.reset();
 		buzz(1);
@@ -1761,7 +1800,7 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		{
 			pose[i] = views[i].pose;
 			fov[i] = views[i].fov;
-			res[i].first = ::passthrough_box::scan_uniform(scan->frame);
+			res[i].first = ::passthrough_box::scan_uniform(scan->frame, scan->find and scan->match ? ::passthrough_box::match_shown(scan->match) : -1);
 		}
 		return res;
 	}

@@ -182,12 +182,20 @@ struct passthrough_box
 		return 0b101u << 17 | n << 5 | check << 1 | 1;
 	}
 
-	// Shader parameters for mode::scan
-	static uniform scan_uniform(uint32_t frame)
+	// How well the room lines up, from 0 (30 cm off or worse) to 1 (2 cm). 5 cm, good enough to use, is 0.66: the shader has a mark there
+	static constexpr int good_match = 50, best_match = 20; // mm
+	static float match_shown(int mm)
+	{
+		return mm <= 0 ? 0 : std::clamp(std::log(300.f / mm) / std::log(300.f / best_match), 0.f, 1.f);
+	}
+
+	// Shader parameters for mode::scan. match: see above, less than 0 for no meter
+	static uniform scan_uniform(uint32_t frame, float match = -1)
 	{
 		return {
 		        .dx = {0, 0, 0, float(mode::scan)},
 		        .dy = {0, 0, 0, float(scan_code(frame))}, // exact in a float
+		        .d0 = {0, 0, 0, match < 0 ? 0 : 1 + match},
 		};
 	}
 

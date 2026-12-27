@@ -133,6 +133,17 @@ vec2 box_coverage(box_t box)
 vec4 scan_strip()
 {
 	float y = abs(inPosition.y - 0.65);
+	// While looking for the room: bars above and below, from red to green and longer the better it lines up. The scanner leaves them out
+	float match_ = box_d0.w - 1.0;
+	if (match_ >= 0.0 && y > 0.05 && y < 0.09 && abs(inPosition.x) < 0.53)
+	{
+		const float good = 0.66; // 5 cm, see passthrough_box::match_shown
+		float x = inPosition.x + 0.5;
+		if (abs(x - good) < 0.004)
+			return vec4(1.0);
+		vec3 colour = vec3(clamp(2.0 - 2.0 * match_, 0.0, 1.0), clamp(2.0 * match_, 0.0, 1.0) * 0.8, 0.0);
+		return vec4(x >= 0.0 && x < max(match_, 0.03) ? colour : vec3(0.08), 1.0);
+	}
 	if (y > 0.05 || abs(inPosition.x) > 0.53)
 		return vec4(0.0);
 	int cell = int(floor((inPosition.x + 0.5) * 20.0));

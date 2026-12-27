@@ -97,6 +97,49 @@ inline std::pair<glm::vec3, glm::vec3> ends(const passthrough_box & b)
 	return {b.origin - half, b.origin + half};
 }
 
+// A place in the room that was touched: where it is on the map, and where it really is
+struct touch
+{
+	glm::vec3 map, real;
+};
+
+// What of a thing can be touched: both ends of a wall or an edge, all four corners of a box or cutout
+inline std::vector<glm::vec3> corners(const passthrough_box & b, shape s)
+{
+	const auto [left, right] = ends(b);
+	if (has_ends(s))
+		return {left, right};
+	const glm::vec3 back = turn(b.yaw) * glm::vec3{0, 0, -b.depth};
+	return {left, right, left + back, right + back};
+}
+
+// Turn (around the vertical axis) and shift that bring the map onto what was touched. Heights stay as they are: old.y.
+// With one place, or all of them close together, only the shift is found and the old turn is kept
+inline std::pair<float, glm::vec3> fit(const std::vector<touch> & places, float old_yaw, glm::vec3 old_shift)
+{
+	constexpr float apart = 0.5; // metres: a shorter distance would turn everything by the error of the hand
+	if (places.empty())
+		return {old_yaw, old_shift};
+	glm::vec3 m{0}, r{0};
+	for (const auto & p: places)
+	{
+		m += p.map / float(places.size());
+		r += p.real / float(places.size());
+	}
+	float far = 0, along = 0, across = 0;
+	for (const auto & p: places)
+	{
+		const glm::vec3 a = p.map - m, b = p.real - r;
+		far = std::max(far, std::hypot(a.x, a.z));
+		along += a.x * b.x + a.z * b.z;
+		across += a.z * b.x - a.x * b.z;
+	}
+	const float yaw = far * 2 < apart ? old_yaw : std::atan2(across, along);
+	glm::vec3 shift = r - turn(yaw) * m;
+	shift.y = old_shift.y;
+	return {yaw, shift};
+}
+
 // The same wall between two other ends. Unchanged if they are too close together
 inline passthrough_box between(passthrough_box b, glm::vec3 left, glm::vec3 right)
 {

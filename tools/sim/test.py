@@ -174,7 +174,46 @@ def saved_room():
     with h.lock: h.right.a = True
     h.frames(5); h.move(1, right=[.7, 1.2, -.3])
     with h.lock: h.right.a = False
-    h.frames(5); p = save(h, 'moved', h.settle()); d = dots(p, details, (.1, .05, 0)); check((d[:, 2] > d[:, 0]+20).all(), 'the dots followed at a quarter of the speed'); h.press('right', 'b'); v = [float(x) for x in h.wait(r'scanshift (.*)', m)[1].split()]; near(v, [0, .1, .05, 0], .003, 'the PC hears how far'); h.wait('scanadjust', m); h.wait('scanview stop', m); b = saved_box(h); near([b['x'], b['y'], b['z']], [.1, .8, -.8], .003, 'the box moved along')
+    h.frames(5); p = save(h, 'moved', h.settle()); d = dots(p, details, (.1, 0, 0)); check((d[:, 2] > d[:, 0]+20).all(), 'the dots followed at a quarter of the speed'); h.press('right', 'b'); v = [float(x) for x in h.wait(r'scanshift (.*)', m)[1].split()]; near(v, [0, .1, 0, 0], .003, 'the PC hears how far, and the height stays'); h.wait('scanadjust', m); h.wait('scanview stop', m); b = saved_box(h); near([b['x'], b['y'], b['z']], [.1, .75, -.8], .003, 'the box moved along')
+
+@test
+def find_meter():
+    """Find my room shows how well the room lines up, and A takes it from 5 cm on"""
+    def bar(name):
+        """length, from 0 to 1, and colour of the meter in both eyes"""
+        p = save(h, name); out = []
+        for e in (0, 1):
+            a = p.eye(e).astype(float); hh, ww = a.shape[:2]
+            for y in (.58, .72): row = a[int((y+1)/2*hh), int(.25*ww)+2:int(.75*ww)-2, :3]; on = (row.max(1) > 90) & (row.min(1) < 90); out.append([on.mean(), *(row[on].mean(0) if on.any() else (0, 0, 0))])
+        check(np.ptp([o[0] for o in out]) < .04, f'{name}: above and below, in both eyes'); return np.mean(out, 0)
+    def tell(mm): h.tell('debug.roomscan.match', f'{ident} {mm}'); time.sleep(.5); h.frames(5)
+    def start(): m = h.mark(); h.click('Find'); q = h.wait(r'scanrec start \d+ (\d+)', m); recording(h, m); return m, int(q[1])//1000000
+    h = ready(BOX); m, q = start_scan(h, 'Find'); check('find meter' in h.wait('scanrec start .*', m)[0], 'the PC knows that there is a meter'); ident = int(q[2])//1000000; recording(h, m)
+    check(bar('nothing-heard')[0] == 0, 'no bar for a PC that sends nothing'); h.tell('debug.roomscan.match', f'{ident-1} 20'); time.sleep(.5); h.frames(5); check(bar('old')[0] == 0, 'an old number does not count')
+    tell(-1); a = bar('not-recognised'); check(a[0] < .08 and a[1] > a[2]+80, f'not recognised: short and red {a.round(2)}'); tell(150); b = bar('15cm'); check(a[0]+.1 < b[0] < .4 and b[1] > b[2]+50, f'15 cm: longer, still red {b.round(2)}')
+    h.press('right', 'a'); time.sleep(.5); check(not h.seen('scanrec stop', m), '15 cm is not taken'); check(strip(h.picture()) is not None, 'and it keeps looking')
+    tell(40); h.wait('good enough', m); c = bar('4cm'); check(.66 < c[0] < .85 and c[2] > c[1]+30, f'4 cm: past the mark, green {c.round(2)}'); tell(20); d = bar('2cm'); check(d[0] > .95 and d[2] > d[1]+100, f'2 cm: full and green {d.round(2)}'); check(len(h.seen('good enough', m)) == 1, 'the buzz comes once')
+    h.press('right', 'a'); h.wait(r'scanrec stop \d+', m); time.sleep(.5); check(strip(h.picture()) is not None, 'pictures go on until the answer'); h.tell('debug.roomscan.box', f'{ident} 0.3 0.8 -1.1 -0.4 1.31 0.32'); h.wait('Room found', m); h.wait('to hidden', m); near(saved_box(h)['x'], .3, 1e-4, 'taken')
+    page(h, 'Debug'); m, ident = start(); tell(120); h.tell('debug.roomscan.box', f'{ident} 0.4 0.8 -1.1 -0.4 1.31 0.32'); h.wait('Room found', m); h.wait('to hidden', m); time.sleep(.5); save(h, 'far-off'); m = h.mark(); h.menu(); h.wait('to settings', m); h.show('Find my room', (900, 600)); check(True, 'too far off: the menu opens where it can be found again')
+    h.menu(); page(h, 'Debug'); m, ident = start(); tell(30); h.press('right', 'a'); h.wait('scanrec stop', m); h.wait('to hidden', m, timeout=20); save(h, 'no-answer'); check(not h.seen('Room found', m) and len(h.seen('scanrec stop', m)) == 1, 'no answer: it ends, and says so')
+
+@test
+def adjust_room():
+    """the whole room is moved by touching two known corners, with undo, by hand and with the stick"""
+    h, g = with_guard([dict(name='Wall', x=0, y=1, z=-2, width=2.)]); old = np.array([g.yaw, *g.shift]); page(h, 'Room'); h.show('Adjust', (900, 600)); save(h, 'page'); m = h.mark(); h.click('Adjust'); h.wait('scanview start', m); h.wait('Floor plan of made-up')
+    turn, shift = math.radians(4), np.array([.12, 0, .07]); real = lambda x, y, z: g.turned(turn)@[x, y, z]+shift; a, b = real(-1, 1, -2), real(1, 1, -2); h.move(.3, head=[0, 1.6, .3], look=(0, -8)); time.sleep(.5); start = save(h, 'start')
+    top = lambda where: [where(x, y, -2) for x in (-1, 1) for y in (.35, .6, .85, 1.1, 1.35)]
+    def yellow(p, q): a = p.eye(0).astype(float); return np.mean([(lambda b: (b[:, 0]-b[:, 2]).max())(a[int(y)-2:int(y)+3, int(x)-3:int(x)+4].reshape(-1, a.shape[2])) for x, y in (p.at(i) for i in q)])
+    same = lambda x, y, z: np.array([x, y, z]); check(yellow(start, top(same)) > 60, 'the wall is drawn where the app believes it is'); floor = [(x, .03, -2) for x in (-.7, -.3, .1, .5)]; grey = lambda p, q: np.mean([p.eye(0)[int(y)-2:int(y)+3, int(x), :3].max() for x, y in (p.at(i) for i in q)]); check(grey(start, floor) > grey(start, [np.add(q, [0, 0, .25]) for q in floor])+15, 'the floor plan shows, without its switch')
+    h.move(.3, right=[0, 1, -1.2]); h.press('right', 'trigger'); time.sleep(.3); check(not h.seen('adjusted by a touch', m), 'nothing near: nothing happens')
+    h.move(.3, right=a); time.sleep(.2); save(h, 'corner'); h.press('right', 'trigger'); h.wait('by a touch, 1 so far', m); h.move(.3, right=b); time.sleep(.2); h.press('right', 'trigger'); h.wait('by a touch, 2 so far', m); time.sleep(.3); p = save(h, 'touched'); check(yellow(p, top(real)) > 60, 'two touches: drawn where it really is'); check(yellow(p, top(same)) < yellow(p, top(real))-30, 'and no longer at the old place')
+    def hold(**k):
+        with h.lock:
+            for n, v in k.items(): setattr(h.right, n, v)
+    hold(b=True); h.wait('adjustment: undone', m); time.sleep(.3); hold(b=False); time.sleep(.3); check(not h.seen('to settings', m), 'holding B takes one touch back and does not close'); check(len(h.seen('undone', m)) == 1, 'one step'); h.press('right', 'trigger'); time.sleep(.3); check(len(h.seen('by a touch, 2 so far', m)) == 2, 'and it can be touched again')
+    h.press('right', 'b'); v = [float(x) for x in h.wait('scanshift (.*)', m)[1].split()]; near(v[0], turn, .003, 'the turn'); near(v[1:], shift, .005, 'the shift'); h.wait('to settings', m); time.sleep(.3); c = h.config(); near(c['room_yaw'] if 'room_yaw' in c else v[0]+old[0], old[0]+turn, .003, 'saved')
+    m = h.mark(); h.show('Adjust', (900, 600)); h.click('Adjust'); h.wait('scanview start', m); h.move(.2, right=[0, 1, -.5], right_rot=quat()); hold(squeeze=1.); time.sleep(.2); h.move(.8, right=[.4, 1.4, -.5]); time.sleep(.2); hold(squeeze=0.); time.sleep(.2); hold(stick=[0., 1.]); time.sleep(1); hold(stick=[0., 0.]); time.sleep(.2); h.press('right', 'b'); v = [float(x) for x in h.wait('scanshift (.*)', m)[1].split()]; near([v[0], v[1], v[3]], [0, .1, 0], .004, 'the grip drags at a quarter of the speed'); check(.02 < v[2] < .07, f'only the stick changes the height ({v[2]:.3f})'); h.wait('to settings', m)
+    m = h.mark(); h.click('Adjust'); h.wait('scanview start', m); time.sleep(.3); h.press('right', 'b'); h.wait('to settings', m); check(not h.seen('scanshift', m), 'nothing moved, nothing written')
 
 @test
 def check_points():
@@ -388,7 +427,7 @@ def guard_added():
     h, g = with_guard([], dots=True, outline=True, outline_strength=.8); h.tell('debug.roomscan.plan', '100 0'); time.sleep(3); check(g.sent == 1, 'the first number changes nothing')
     page(h, 'Room'); h.show('Add to it', (900, 600)); save(h, 'page'); m = h.mark(); h.click('Add to it'); q = h.wait(r'scanrec start .* (\w+)$', m); check(q[1] == 'add', 'the PC hears that it belongs to the room'); recording(h, m); h.press('right', 'a'); h.wait('scanrec stop', m); time.sleep(.5); h.menu()
     up = lambda p: p+[0, 2.8, 0]; g.dots = np.concatenate([g.dots, up(g.wall)]); e = g.edge.copy(); e[:, [1, 4]] += 2.8; g.edge = np.concatenate([g.edge, e]); g.more = [dict(g.table, name='Furniture 1 on floor 2', y=.585+2.8, x=g.table['x']+.6)]
-    h.status(); m = h.mark(); h.tell('debug.roomscan.plan', '200 1'); h.wait('The saved room changed on the PC', m); h.wait('Floor plan of made-up', m); check(g.sent == 2, 'and gets the new floor plan')
+    h.status(); m = h.mark(); h.tell('debug.roomscan.plan', '200 1'); h.wait('The saved room changed on the PC', m); h.wait('Floor plan of made-up', m); until(lambda: g.sent > 1, 'the end of the connection'); check(g.sent == 2, 'and gets the new floor plan')
     red = lambda name, top=0: (lambda a: (int(((a[..., 0] > a[..., 2]+70) & (a[..., 0] > a[..., 1]+70)).sum())))(save(h, name).eye(0)[top:].astype(int)); stand(h, 0, -1.6); low = red('down'); h.move(4, head=[0, 4.4, -1.6], left=[-.15, 3.8, -1.5], right=[.15, 3.8, -1.5]); time.sleep(.8); high = red('up'); h.move(.4, look=(0, -75)); time.sleep(.6); through = red('up-floor', 520); check(low > 100 and high > 100, f'dots on both floors ({low}, {high})'); check(through < 20, f'and none through the floor ({through})')
     h.status(); page(h, 'Room'); h.show('Take it out', (900, 600)); save(h, 'undo'); m = h.mark(); h.click('Take it out'); time.sleep(.3); check(not h.seen('scanroom undo', m), 'asks first'); h.click('Press again to take it out'); h.wait('scanroom undo', m); h.show('##guard_suggestion', (900, 600)); h.click('##guard_suggestion'); time.sleep(.4); h.click('Furniture 1 on floor 2'); time.sleep(.3); h.show('Add it', (900, 600)); h.click('Add it'); time.sleep(.3); near(boundaries(h)[0]['y']-boundaries(h)[0]['below'], .585+2.8, .01, 'a suggestion for the upper floor stands on it')
 

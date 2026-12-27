@@ -183,8 +183,45 @@ static void levels()
 	CHECK(near(heights(b).first, 1.5) and heights(b).second > 1.51f);
 }
 
+static void touching()
+{
+	CHECK(corners(thing(0.4), shape::wall).size() == 2 and corners(thing(0.4), shape::edge).size() == 2);
+	const auto c = corners(thing(0.4), shape::box);
+	CHECK(c.size() == 4);
+	for (const auto & p: c)
+	{
+		const auto v = thing(0.4).get_volume();
+		const auto q = v.to_box * (p - v.center);
+		CHECK(near(std::abs(q.x), v.half.x) and near(std::abs(q.z), v.half.z));
+	}
+
+	const glm::vec3 old{0.1, 0.2, 0.3};
+	for (float yaw: {-3.f, -0.1f, 0.f, 0.05f, 2.f})
+	{
+		const glm::vec3 shift{0.3, 7, -0.4};
+		std::vector<touch> places;
+		CHECK(fit(places, 0.5, old) == std::pair(0.5f, old));
+		for (glm::vec3 p: {glm::vec3{1, 1, 2}, glm::vec3{-1, 0.5, 1}, glm::vec3{0, 0, -2}})
+		{
+			places.push_back({p, turn(yaw) * p + shift});
+			if (places.size() == 1) // one place: the old turn, and exactly there
+			{
+				const auto [a, s] = fit(places, 0.5, old);
+				const glm::vec3 q = turn(a) * p + s, r = places[0].real;
+				CHECK(a == 0.5f and near(q.x, r.x) and near(q.z, r.z) and s.y == old.y);
+				continue;
+			}
+			const auto [a, s] = fit(places, 0.5, old);
+			CHECK(near(std::remainder(a - yaw, float(2 * M_PI)), 0) and near(s, {shift.x, old.y, shift.z}));
+		}
+	}
+	// Two places close together say nothing about the turn
+	CHECK(fit({{{0, 0, 0}, {0, 0, 0}}, {{0.2, 0, 0}, {0, 0, 0.2}}}, 0.5, old).first == 0.5f);
+}
+
 int main()
 {
+	touching();
 	edges();
 	levels();
 	hitting();

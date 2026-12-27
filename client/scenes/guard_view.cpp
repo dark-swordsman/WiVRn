@@ -183,20 +183,23 @@ void guard_view::set_plan(const room_guard::plan & plan)
 	loaded = plan.room;
 }
 
-bool guard_view::prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion, const std::vector<room_guard::mark> * only)
+bool guard_view::prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion, const std::vector<room_guard::mark> * only, const level_pose * moved)
 {
 	const auto & o = set.options;
 	this->who = who;
-	place = room.place;
+	place = moved ? *moved : room.place;
 	fixed_draws.clear();
 	moving_draws.clear();
 	marks.clear();
 
 	if (not loaded.empty() and loaded == room.room)
 	{
-		if (o.outline and line_count)
-			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {o.outline_range, o.outline_range / 2, o.outline_strength, 0.3}, true});
-		if (o.dots)
+		if ((o.outline or moved) and line_count)
+		{
+			const float range = moved ? std::max(o.outline_range, 4.f) : o.outline_range;
+			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {range, range / 2, moved ? 1.f : o.outline_strength, 0.3}, true});
+		}
+		if (o.dots and not moved)
 			for (const auto & [first, count]: dots.near(who, o.show))
 				fixed_draws.push_back({first, count, {o.show, o.full, o.dots_strength, o.above}});
 	}

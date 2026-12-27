@@ -89,6 +89,7 @@ struct guard_context
 {
 	bool place_known = false; // the room was found
 	bool trusted = false; // and nothing suspicious has happened since
+	int off = 0; // how far off it may be, in mm, 0: not known
 	const room_guard::plan * plan = nullptr;
 	float floor = 0; // height of the recorded floor
 	std::optional<level_pose> user; // where the head is, for the map
@@ -97,6 +98,7 @@ struct guard_context
 	size_t * suggestion = nullptr;
 	std::function<void()> confirm;
 	std::function<void()> find;
+	std::function<void()> adjust; // move the room by hand
 	std::function<void()> add_scan; // record more of the room
 	int added = 0; // how many recordings were added to it
 	std::function<void()> undo_scan;
