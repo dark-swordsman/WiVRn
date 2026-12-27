@@ -26,6 +26,8 @@
 #include <cstring>
 #include <ostream>
 #include <simdjson.h>
+#include <string_view>
+#include <unordered_set>
 
 namespace
 {
@@ -108,6 +110,8 @@ float distance(const passthrough_box & b, glm::vec3 p)
 float distance(const passthrough_box & b, const body & who, float above)
 {
 	float res = INFINITY;
+	if (who.parts[0] and b.origin.y + b.above < who.parts[0]->y - storey)
+		return res;
 	for (const auto & p: who.parts)
 		if (p and b.origin.y - b.below <= p->y + above)
 			res = std::min(res, distance(b, *p));
@@ -116,12 +120,13 @@ float distance(const passthrough_box & b, const body & who, float above)
 
 std::string set::free_name(const std::string & wanted, const boundary * except) const
 {
+	std::unordered_set<std::string_view> taken;
+	for (const auto & b: boundaries)
+		if (&b != except and b.name.starts_with(wanted))
+			taken.insert(b.name);
 	for (int n = 1;; ++n)
-	{
-		const std::string name = n == 1 ? wanted : wanted + " " + std::to_string(n);
-		if (std::ranges::none_of(boundaries, [&](const auto & b) { return &b != except and b.name == name; }))
+		if (std::string name = n == 1 ? wanted : wanted + " " + std::to_string(n); not taken.contains(name))
 			return name;
-	}
 }
 
 void set::put(boundary & b, const passthrough_box & box, const box_set & room)
@@ -220,7 +225,7 @@ void set::save(std::ostream & json) const
 	for (const auto & f: numbers)
 		if (std::isfinite(options.*f.member))
 			json << ",\"" << f.key << "\":" << options.*f.member;
-	json << "},\"room_boundaries\":[";
+	json << "},\"room_boundaries_version\":2,\"room_boundaries\":[";
 	comma = "";
 	for (const auto & b: boundaries)
 	{
@@ -251,6 +256,7 @@ void set::load(const simdjson::dom::element & root)
 	if (root["room_boundaries"].get(list))
 		return;
 	boundaries.clear();
+	const bool first_version = number(root["room_boundaries_version"], 1) < 2;
 	for (simdjson::dom::element e: list)
 	{
 		boundary b{.name = text(e["name"], "Boundary"), .room = text(e["room"], ""), .kind = shape(e["kind"]), .box = {.front = 0, .sides = 0}};
@@ -259,6 +265,14 @@ void set::load(const simdjson::dom::element & root)
 		for (const auto & [key, member]: box_fields)
 			member(b.box) = number(e[key], member(b.box));
 		b.from.load(e);
+		// The first version put walls on the recorded floor, also when they were marked on the floor above.
+		// They were touched higher than they reach: put them where somebody stood who touched them at 1.1 m
+		if (first_version and b.kind == boundary::shape::wall and b.box.above < -0.3f)
+		{
+			const float height = b.box.above + b.box.below;
+			b.box.below = 1.1f;
+			b.box.above = height - b.box.below;
+		}
 		if (sane(b.box) and boundaries.size() < max_boundaries)
 			boundaries.push_back(b);
 	}
@@ -318,7 +332,7 @@ std::optional<plan> plan::parse(std::span<const char> data)
 		for (simdjson::dom::element e: list)
 		{
 			boundary b{.name = text(e["name"], "Boundary"), .room = res.room, .kind = shape(e["kind"]), .box = {.front = 0, .sides = 0}};
-			b.box.origin = {number(e["x"], NAN), res.floor, number(e["z"], NAN)};
+			b.box.origin = {number(e["x"], NAN), number(e["y"], res.floor), number(e["z"], NAN)};
 			b.box.yaw = number(e["yaw"], 0);
 			b.box.width = number(e["width"], 0);
 			b.box.depth = number(e["depth"], 0);
@@ -342,15 +356,14 @@ void plan::drop_known(const std::vector<boundary> & boundaries)
 	});
 }
 
-void draw(std::vector<mark> & out, const passthrough_box & b, uint32_t colour)
+void draw(std::vector<mark> & out, const passthrough_box & b, uint32_t colour, bool pieces)
 {
 	const auto v = b.get_volume();
 	const glm::mat3 to_room = glm::transpose(v.to_box);
-	// Short pieces, so that only the part near the user lights up
 	const auto line = [&](glm::vec3 p, glm::vec3 q, float width) {
 		p = v.center + to_room * p;
 		q = v.center + to_room * q;
-		const int n = std::max(1, int(std::ceil(glm::distance(p, q) / 0.3f)));
+		const int n = pieces ? std::max(1, int(std::ceil(glm::distance(p, q) / 0.3f))) : 1;
 		for (int i = 0; i < n; ++i)
 			out.push_back({glm::mix(p, q, float(i) / n), width, glm::mix(p, q, float(i + 1) / n), colour});
 	};

@@ -59,6 +59,8 @@ static std::string head(int dots, int lines, const std::string & more = "")
 }
 static std::string numbers(std::vector<int16_t> v) { return {reinterpret_cast<const char *>(v.data()), v.size() * 2}; }
 
+static set loaded(const std::string & json);
+
 static void distances()
 {
 	// 1 m wide, front edge at z = -1, 40 cm deep, from the floor to 30 cm: a stool
@@ -84,6 +86,35 @@ static void distances()
 	who.parts[1] = {0, 1.85, 0.2};
 	CHECK(near(distance(lamp, who, 0.3), 0.2));
 	CHECK(near(distance(lamp, {{glm::vec3{0, 1.7, 0}}}, 0.5), 0)); // can be set
+}
+
+// Two floors on top of each other
+static void floors()
+{
+	const auto below = box_at({0, 0, 0}, 2, 0.06, 2), above = box_at({0, 2.7, 0}, 2, 0.06, 2), step = box_at({0, 0.8, 0}, 1, 0.3, 0.2);
+	const auto stand = [](float floor) { return body{{glm::vec3{0, floor + 1.6, 0}, glm::vec3{0, floor + 1, 0}, std::nullopt}}; };
+	CHECK(near(distance(below, stand(0), 0.3), 0) and std::isinf(distance(above, stand(0), 0.3)));
+	CHECK(std::isinf(distance(below, stand(2.7), 0.3)) and near(distance(above, stand(2.7), 0.3), 0));
+	for (float y: {0.f, 0.8f, 1.f, 1.4f}) // a step stays while one stands on it or on the next ones
+		CHECK(near(distance(step, stand(y), 0.3), 0));
+	CHECK(near(distance(box_at({0, 0, 0}, 1, 1, 0.02), {{glm::vec3{0, 2.05, 0}}}, 0.3), 0)); // a carpet, for somebody tall
+	CHECK(standing_on(1.6) == 0 and standing_on(1.95) == 0 and near(standing_on(4.3), 2.7));
+}
+
+// Until version 2, a wall marked upstairs was put on the floor below
+static void old_walls()
+{
+	const auto one = [](const char * version, float y, float above, float below) {
+		const auto s = loaded(std::string("{") + version + "\"room_boundaries\":[{\"name\":\"Wall\",\"room\":\"r\",\"kind\":\"wall\",\"x\":0,\"z\":0,\"yaw\":0,\"width\":1,\"depth\":0.04,\"y\":" + std::to_string(y) + ",\"above\":" + std::to_string(above) + ",\"below\":" + std::to_string(below) + "}]}");
+		CHECK(s.boundaries.size() == 1);
+		const auto & b = s.boundaries[0].box;
+		return std::pair{b.origin.y - b.below, b.origin.y + b.above};
+	};
+	const auto is = [](std::pair<float, float> a, float low, float high) { return near(a.first, low) and near(a.second, high); };
+	CHECK(is(one("", 1.2, 0.8, 1.2), 0, 2)); // downstairs
+	CHECK(is(one("", 2.1, -0.1, 2.1), 0, 2)); // touched high up
+	CHECK(is(one("", 3.8, -1.8, 3.8), 2.7, 4.7)); // upstairs
+	CHECK(is(one("\"room_boundaries_version\":2,", 3.8, -1.8, 3.8), 0, 2)); // made that way on purpose
 }
 
 static void fading()
@@ -320,6 +351,8 @@ static void drawing()
 int main()
 {
 	distances();
+	floors();
+	old_walls();
 	fading();
 	own_distance();
 	rooms();

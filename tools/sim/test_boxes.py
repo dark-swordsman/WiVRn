@@ -25,7 +25,7 @@ def boxes_eight():
 def boxes_off_and_layouts():
     """a box that is switched off is not shown, and only the chosen layout is"""
     h = ready(layouts([SET[0], dict(SET[1], enabled=False)], [SET[2], SET[3]])); h.move(.3, head=[0, 1.6, .7], look=(0, -10)); time.sleep(.6); check_boxes(h, 'first', [SET[0]])
-    h.move(.3, look=(0, 0)); page(h, 'Boxes'); h.click('##box_layout'); time.sleep(.3); h.click('Layout 2'); time.sleep(.5); check(h.config()['box_layout'] == 1, 'layout 2 is chosen in the menu'); h.menu(); h.move(.3, look=(0, -10)); time.sleep(.8); check_boxes(h, 'second', SET[2:4]); h.move(.3, look=(0, 0))
+    h.move(.3, look=(0, 0)); page(h, 'Room'); h.show('##box_layout', (900, 600)); h.fresh(); h.click('##box_layout'); time.sleep(.3); h.click('Layout 2'); time.sleep(.5); check(h.config()['box_layout'] == 1, 'layout 2 is chosen in the menu'); h.menu(); h.move(.3, look=(0, -10)); time.sleep(.8); check_boxes(h, 'second', SET[2:4]); h.move(.3, look=(0, 0))
     m = h.mark(); h.menu(); h.wait('Switch tab from hidden', m); time.sleep(.3); h.show('Copy to a new layout', (900, 600)); h.click('Copy to a new layout'); time.sleep(.4); c = h.config(); check(c['box_layout'] == 2 and len(c['box_layouts'][2]['boxes']) == 2, 'a copy is a third layout')
     h.show('Remove this layout', (900, 600)); h.click('Remove this layout'); time.sleep(.2); check(len(h.config()['box_layouts']) == 3, 'asks first'); h.click('Press again to remove'); time.sleep(.4); check(len(h.config()['box_layouts']) == 2, 'then removes it')
 
@@ -37,9 +37,9 @@ def box_one_sided():
 @test
 def old_settings():
     """the box of piano11 stays where it is, gets a name, and a second one can be added"""
-    old = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(BOX); h.move(.3, head=[0, 1.6, .5], look=(0, -25)); time.sleep(.6); check_boxes(h, 'before', [old]); h.move(.3, look=(0, 0)); page(h, 'Boxes'); h.click('Mark a new box'); h.wait('to foveation_settings'); h.move(.3, look=(0, -10))
+    old = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; h = ready(BOX); h.move(.3, head=[0, 1.6, .5], look=(0, -25)); time.sleep(.6); check_boxes(h, 'before', [old]); h.move(.3, look=(0, 0)); page(h, 'Room'); h.click('Mark a cutout'); h.wait('to foveation_settings'); h.move(.3, look=(0, -10))
     for q in ([-.2, 1.5, -.5], [.2, 1.5, -.5], [0, 1.5, -.7]): h.move(.3, right=q, right_rot=quat(0, -30)); time.sleep(.2); h.press('right', 'a')
-    time.sleep(.2); h.press('right', 'a'); h.wait('Passthrough box saved'); time.sleep(.8); b = boxes(h); check(list(b) == ['Piano', 'Box'] and b['Piano']['piano'] and not b['Box']['piano'], f'two boxes: {list(b)}'); [near(b['Piano'][k], v, 1e-6, f'piano {k} unchanged') for k, v in old.items()]; near([h.config()[k] for k in BOX], list(BOX.values()), 1e-6, 'the old settings are still written'); near([b['Box'][k] for k in ('x', 'y', 'z', 'width', 'depth')], [0, 1.5, -.5, .4, .2], .003, 'the new one is where it was marked'); h.move(.3, right=[.6, .9, .3]); time.sleep(6); check_boxes(h, 'both', b.values())
+    time.sleep(.2); h.press('right', 'a'); h.wait('Passthrough box saved'); time.sleep(.8); b = boxes(h); check(list(b) == ['Piano', 'Cutout'] and b['Piano']['piano'] and not b['Cutout']['piano'], f'two boxes: {list(b)}'); [near(b['Piano'][k], v, 1e-6, f'piano {k} unchanged') for k, v in old.items()]; near([h.config()[k] for k in BOX], list(BOX.values()), 1e-6, 'the old settings are still written'); near([b['Cutout'][k] for k in ('x', 'y', 'z', 'width', 'depth')], [0, 1.5, -.5, .4, .2], .003, 'the new one is where it was marked'); h.move(.3, right=[.6, .9, .3]); time.sleep(6); check_boxes(h, 'both', b.values())
 
 @test
 def find_at_start():
@@ -50,7 +50,7 @@ def find_at_start():
     h.move(.3, head=[-.2, 1.6, .6], look=(30, -12)); time.sleep(.8); check_boxes(h, 'found', [want[0], want[2]])
     t = json.loads(h.wait(r'scanthings (\{.*)', m)[1]); check(t['room'] == 'roomA', 'the PC is told about the boxes'); [near_box(b, w, f'{b["name"]} in room coordinates') for b, w in zip(t['boxes'], (SET[0], SET[2]))]
     m = h.mark(); time.sleep(6); check(not h.seen('scanrec start', m), 'does not look again'); h.move(0, head=[.6, 1.6, .6]); h.wait('suggesting', m, 10); time.sleep(.4); save(h, 'suggestion'); check(not h.seen('scanrec start', m), 'after a jump it only suggests'); before = h.config()['box_layouts']
-    h.menu(); h.wait('Switch tab from hidden', m); time.sleep(.5); h.find('Mark a new box'); save(h, 'page'); check(h.config()['box_layouts'] == before, 'nothing moved')
+    h.menu(); h.wait('Switch tab from hidden', m); time.sleep(.5); h.find('Find my room'); save(h, 'page'); check(h.config()['box_layouts'] == before, 'nothing moved')
     # rectangles from the PC
     h.show('Add', (900, 600)); h.click('Add'); n = h.wait(r'scanthings get (\d+)', m)[1]; h.tell('debug.roomscan.thing.0', f'{n} -0.500 1.100 -1.400 0.200 0.600 0.040 0.340 Left monitor'); h.tell('debug.roomscan.thing.1', f'{n} 0 1 -1 0 1 0.1 0.2 Piano'); h.tell('debug.roomscan.things', f'{n} 2'); h.wait('Added 1 of 2', m); time.sleep(.3); b = boxes(h); near_box(b['Left monitor'], moved(one('m', -.5, 1.1, -1.4, .2, .6, .04, above=.34), *place), 'the monitor is a box now'); near_box(b['Piano'], want[0], 'the piano was not replaced'); stop.set()
 
@@ -82,7 +82,7 @@ def guard_shift():
 
 # The real app with the real recorder, scanner and room service (needs a room-scan that knows piano12: ROOM_SCAN=<folder>)
 SAVED = OUT/'run'/'saved-room'         # made by pc_whole, used by the other tests
-PIANO = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; HOME = [one('Piano', **PIANO), one('Box', -1.1, 1.0, -1.3, .5, .5)]
+PIANO = {k[4:]: v for k, v in BOX.items() if k != 'box_enabled'}; HOME = [one('Piano', **PIANO), one('Cutout', -1.1, 1.0, -1.3, .5, .5)]
 def loop(config, room=None, scanner=None, place=None, service=True, **k):
     """headset, made-up room, screen, recorder and room service"""
     import room as R
@@ -107,7 +107,7 @@ def all_right(h, room, what, tolerance=.02):
     for w in HOME: t = moved(w, room.yaw, *room.shift); near([b[w['name']][k] for k in 'xyz'], [t[k] for k in 'xyz'], tolerance, f'{what}: {w["name"]} is at the real place'); near(math.remainder(b[w['name']]['yaw']-t['yaw'], 2*math.pi), 0, .01, f'{what}: and its direction')
 def mark(h, b):
     """mark a new box with three touches, from its page"""
-    m = h.mark(); h.click('Mark a new box'); h.wait('to foveation_settings', m); c, s = math.cos(b['yaw']), math.sin(b['yaw'])
+    m = h.mark(); h.click('Mark a cutout'); h.wait('to foveation_settings', m); c, s = math.cos(b['yaw']), math.sin(b['yaw'])
     for x, z in ((-b['width']/2, 0), (b['width']/2, 0), (0, -b['depth'])): h.move(.4, right=[b['x']+x*c+z*s, b['y'], b['z']-x*s+z*c], right_rot=quat(0, -30)); time.sleep(.3); h.press('right', 'a')
     time.sleep(.3); h.press('right', 'a'); h.wait('Passthrough box saved', m); time.sleep(.5)
 def shift_stage(h, degrees, shift):
@@ -125,11 +125,11 @@ def h_at(h, spot): return h.picture().at(spot)
 @test
 def pc_whole():
     """with the real PC side: record, save, touch points, share boxes, restart the app: everything is found again by itself"""
-    h, room, screen, pc = loop(layouts(HOME[:1])); page(h, 'Boxes'); mark(h, HOME[1]); m, q = start_scan(h); pc.wait('recording until'); time.sleep(3.2); look_around(h, 24); k = pc.mark(); h.press('right', 'a'); print('  '+pc.wait('recorded', k, 90)[1]); h.wait('to settings', m); h.move(1, head=(0, 1.6, 0), look=(0, 0)); m = h.mark(); k = pc.mark(); h.show('Save', (900, 600)); h.click('Save'); pc.wait('room saved', k, 90); name = h.wait(r'Saved room (\S+), 2 boxes', m)[1]
+    h, room, screen, pc = loop(layouts(HOME[:1])); page(h, 'Room'); mark(h, HOME[1]); m, q = start_scan(h); pc.wait('recording until'); time.sleep(3.2); look_around(h, 24); k = pc.mark(); h.press('right', 'a'); print('  '+pc.wait('recorded', k, 90)[1]); h.wait('to settings', m); h.move(1, head=(0, 1.6, 0), look=(0, 0)); m = h.mark(); k = pc.mark(); h.show('Save', (900, 600)); h.click('Save'); pc.wait('room saved', k, 90); name = h.wait(r'Saved room (\S+), 2 boxes', m)[1]
     shutil.rmtree(SAVED, ignore_errors=True); shutil.copytree(pc.dir/'room', SAVED, ignore=lambda *_: ['shared', 'position.json']); check(h.config()['box_room']['name'] == name == pc.scans()[-1].name, f'the app knows the saved room, {name}')
-    t = until(lambda: (t := things(pc)).get('box-box') and t, 'the room service has the boxes'); [near(t['box-'+b['name'].lower()]['pose']['position'], middle(b), .002, f'{b["name"]} is in the right place there') for b in HOME]; check(ask(pc, op='get')['position']['status'] == 'known', 'the service knows where the room is')
+    t = until(lambda: (t := things(pc)).get('box-cutout') and t, 'the room service has the boxes'); [near(t['box-'+b['name'].lower()]['pose']['position'], middle(b), .002, f'{b["name"]} is in the right place there') for b in HOME]; check(ask(pc, op='get')['position']['status'] == 'known', 'the service knows where the room is')
     spots = [(-.25, 1.3, -.9), (.3, 1.35, -.9)]; h.show('Touch points', (900, 600)); h.click('Touch points'); h.wait('scanpoints start', m); h.move(.3, head=[0, 1.5, 0], look=(0, -8)); k = pc.mark(); touch(h, [(spots[0], 0), (spots[1], 1)]); pc.wait('point 2: saved', k); h.press('right', 'b'); h.wait('scanpoints stop', m); time.sleep(.5); m = h.mark(); h.show('Touch points', (900, 600)); h.click('Touch points'); h.wait('scanpoints start', m); until(lambda: drawn(h, spots[0], True) and drawn(h, spots[1], False), 'both saved points are drawn, the chosen one green'); save(h, 'points'); h.press('right', 'b'); time.sleep(.5)
-    ask(pc, op='put', thing=dict(id='monitor', name='Monitor', type='rect', pose=dict(position=[.9, 1.2, -1.5], orientation=[0, 0, 0, 1]), size=[.6, .34])); m = h.mark(); h.menu(); time.sleep(.6); page(h, 'Boxes'); h.show('Add', (900, 600)); h.click('Add'); h.wait('Added 1 of 1', m); near([boxes(h)['Monitor'][k] for k in 'xyz'], [.9, 1.03, -1.48], .005, 'a rectangle of the service is a box in the headset now'); until(lambda: 'box-monitor' in things(pc), 'and the service hears about that box')
+    ask(pc, op='put', thing=dict(id='monitor', name='Monitor', type='rect', pose=dict(position=[.9, 1.2, -1.5], orientation=[0, 0, 0, 1]), size=[.6, .34])); m = h.mark(); h.menu(); time.sleep(.6); page(h, 'Room'); h.show('Add', (900, 600)); h.click('Add'); h.wait('Added 1 of 1', m); near([boxes(h)['Monitor'][k] for k in 'xyz'], [.9, 1.03, -1.48], .005, 'a rectangle of the service is a box in the headset now'); until(lambda: 'box-monitor' in things(pc), 'and the service hears about that box')
     # The app starts again, and the headset has the room somewhere else
     before = {k: t['pose']['position'] for k, t in things(pc).items() if k.startswith('box-')}; keep = h.config(); (h.dir/'pid').unlink(); h.app.terminate(); h.app.wait(); until(lambda: ask(pc, op='get')['position']['status'] == 'stale', 'the service notices that the app is gone'); room.place(math.radians(35), (.6, .15, -.4)); h.head = room.to_headset((0, 1.5, .3)); h.look = quat(35, -10); m = h.mark(); k = pc.mark(); h.server.poll() is None and h.server.terminate(); h.server.wait(); h.server = h._start('server', h.server.args); time.sleep(.3)
     h.app = h._start('app', [OUT/'client/bin/wivrn', 'wivrn+tcp://127.0.0.1:9757'], stdout=sp.PIPE); (h.dir/'pid').write_text(str(h.app.pid)); threading.Thread(target=h._read, daemon=True).start(); q = h.wait(START, m, 40); check(int(q[1]) == 20, 'the new run looks for the room by itself'); time.sleep(3); look_for(h, room); v = pc.wait('room found', k, 40); print('  '+v[1]); h.wait('Room found', m); time.sleep(.5); all_right(h, room, 'found'); save(h, 'found')
@@ -142,7 +142,7 @@ def pc_restarts():
     h, room, screen, pc = loop(layouts(HOME, room=(0., 0., 0., 0.)) | dict(box_room=dict(name=json.loads((SAVED/'things.json').read_text())['scan'], yaw=0, x=0, y=0, z=0)), SAVED); q = h.wait(START, 0, 15); time.sleep(3); look_for(h, room); pc.wait('room found', 0, 40); h.wait('Room found'); time.sleep(.5); all_right(h, room, 'first')
     # the real event of the runtime: the coordinates are turned by 20 degrees and shifted
     m = h.mark(); old = boxes(h); room.place(-math.radians(20), shift_stage(h, 20, (.5, 0, -.3)))
-    until(lambda: ask(pc, op='get')['position']['status'] == 'stale', 'the service knows that its position is worthless'); h.wait('suggesting', m, 15); check(boxes(h) == old and not h.seen('scanrec start', m), 'nothing moved, only a suggestion'); save(h, 'suggestion'); h.menu(); h.wait('to settings', m); time.sleep(.5); k = pc.mark(); h.click('Find'); h.wait('scanrec start', m); time.sleep(3)
+    until(lambda: ask(pc, op='get')['position']['status'] == 'stale', 'the service knows that its position is worthless'); h.wait('suggesting', m, 15); check(boxes(h) == old and not h.seen('scanrec start', m), 'nothing moved, only a suggestion'); save(h, 'suggestion'); h.menu(); h.wait('to settings', m); time.sleep(.5); k = pc.mark(); h.click('Find my room'); h.wait('scanrec start', m); time.sleep(3)
     for yaw in (20, -20, 0): h.move(1.2, look=(yaw, -18))
     pc.wait('room found', k, 60); h.wait('Room found', m); time.sleep(.5); all_right(h, room, 'after the change')
     # recorder restarted
@@ -156,7 +156,7 @@ def pc_old_recorder():
     """the recorder from before piano12 (WIVRN_SIM_OLD_SCANNER): only by hand, only the piano, nothing breaks (needs the room of pc_whole)"""
     old = os.environ.get('WIVRN_SIM_OLD_SCANNER')
     if not old: return print('  skipped: no old recorder given')
-    place = math.radians(35), (.6, .15, -.4); h, room, screen, pc = loop(layouts(HOME), SAVED, old, place, service=False); time.sleep(8); check(not h.seen('scanrec start'), 'no search by itself'); before = boxes(h); page(h, 'Debug'); m = h.mark(); k = pc.mark(); h.show('Find', (900, 600)); h.click('Find'); h.wait('scanrec start', m); time.sleep(3); look_for(h, room); pc.wait('room found', k, 40); h.wait('Room found', m); time.sleep(.5); b = boxes(h); near([b['Piano'][k] for k in 'xyz'], [room.box()[k] for k in 'xyz'], .02, 'the piano is found'); near_box(b['Box'], before['Box'], 'the other box stays where it was, there is no place for it'); check(bool(h.seen('Not known where in the room "Box" is', m)), 'and the app says so'); save(h, 'found')
+    place = math.radians(35), (.6, .15, -.4); h, room, screen, pc = loop(layouts(HOME), SAVED, old, place, service=False); time.sleep(8); check(not h.seen('scanrec start'), 'no search by itself'); before = boxes(h); page(h, 'Debug'); m = h.mark(); k = pc.mark(); h.show('Find', (900, 600)); h.click('Find'); h.wait('scanrec start', m); time.sleep(3); look_for(h, room); pc.wait('room found', k, 40); h.wait('Room found', m); time.sleep(.5); b = boxes(h); near([b['Piano'][k] for k in 'xyz'], [room.box()[k] for k in 'xyz'], .02, 'the piano is found'); near_box(b['Cutout'], before['Cutout'], 'the other box stays where it was, there is no place for it'); check(bool(h.seen('Not known where in the room "Cutout" is', m)), 'and the app says so'); save(h, 'found')
     h.move(.5, head=(0, 1.6, 0), look=(0, 0)); page(h, 'Debug'); h.show('Touch points', (900, 600)); h.click('Touch points'); time.sleep(1); h.press('right', 'a'); pc.wait('point 1', k); h.press('right', 'b'); check('Traceback' not in pc.text() and 'error' not in pc.text(), 'no errors in the recorder')
 
 @test

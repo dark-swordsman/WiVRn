@@ -1362,9 +1362,9 @@ void scenes::stream::show_toast(std::string text, bool longer)
 	gui_status_last_change = instance.now();
 }
 
-void scenes::stream::start_scan(bool find, bool automatic)
+void scenes::stream::start_scan(bool find, bool automatic, bool add)
 {
-	scan = scan_recording{.find = find, .automatic = automatic, .stage_changes = stage_changes, .back = automatic ? gui_status : stream_tab::settings};
+	scan = scan_recording{.find = find, .automatic = automatic, .add = add, .stage_changes = stage_changes, .back = automatic ? gui_status : stream_tab::settings};
 	next_gui_status = stream_tab::foveation_settings;
 }
 
@@ -1398,7 +1398,7 @@ void scenes::stream::update_auto_find(XrTime now)
 			spdlog::info("The coordinates may have moved, suggesting to find the room");
 			show_toast(_("Your room may have moved.\nTo find it again, press both thumbsticks and choose \"Find my room\""), true);
 			// Open the window on the right page
-			current_settings_page = settings_page::passthrough_box;
+			current_settings_page = settings_page::room;
 			stored_gui_status = stream_tab::settings;
 			break;
 	}
@@ -1604,7 +1604,7 @@ bool scenes::stream::update_scan(XrTime now)
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
 		pending_stage = stage_changes;
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : "scan");
+		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find" : scan->add ? "add" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
@@ -1711,7 +1711,7 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 	else if (config.box_enabled)
 	{
 		// Draw the edges of the selected box while its settings are on screen
-		if (gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box)
+		if (gui_status == stream_tab::settings and current_settings_page == settings_page::room and config.guard.cutout_chosen)
 			edited = config.boxes.current();
 		if (edited and edited->enabled and edited->box.valid())
 		{
@@ -1804,12 +1804,18 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		const auto & r = views[1].pose.position;
 		const glm::vec3 head{(l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2};
 		// While boxes are changed, all of them show
-		const bool everything = mode != ::passthrough_box::mode::cutout or (gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box);
+		const bool everything = mode != ::passthrough_box::mode::cutout or (gui_status == stream_tab::settings and current_settings_page == settings_page::room);
 		room_guard::update_boxes(config.boxes.boxes(), body_now(display_time), config.guard.options, box_time ? std::clamp(float((display_time - box_time) * 1e-9), 0.f, 0.1f) : 0, everything);
 		box_time = display_time;
+		std::vector<std::pair<float, const named_box *>> shown;
 		for (auto & b: config.boxes.boxes())
 			if (&b != edited and b.enabled and b.box.valid() and b.visible_from(head) and b.light > 0.01f)
-				add(b.box, ::passthrough_box::mode::cutout, b.light);
+				shown.push_back({room_guard::distance(b.box, head), &b});
+		// The nearest ones get the places in the shader
+		if (shown.size() > box_set::max_drawn)
+			std::ranges::sort(shown, {}, [](const auto & x) { return x.first; });
+		for (const auto & [distance, b]: shown)
+			add(b->box, ::passthrough_box::mode::cutout, b->light);
 	}
 	// Keep passthrough running while no box is in view: switching it on takes a moment
 	for (auto & r: res)

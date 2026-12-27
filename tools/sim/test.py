@@ -97,7 +97,7 @@ def stream():
 @test
 def box_marking():
     """mark the piano with three touches, adjust, save; the cut-out must be exactly there"""
-    h = ready(); h.direct = False; page(h, 'Boxes'); h.click('Mark a new box'); h.wait('to foveation_settings'); yaw = .25; c, s = math.cos(yaw), math.sin(yaw); at = lambda x, z: np.array([x*c+z*s, .74, -.75-x*s+z*c]); corners = [at(-.65, 0), at(.65, 0), at(.1, -.3)]
+    h = ready(); h.direct = False; page(h, 'Room'); h.show('Mark a cutout', (900, 600)); h.click('Mark a cutout'); h.wait('to foveation_settings'); yaw = .25; c, s = math.cos(yaw), math.sin(yaw); at = lambda x, z: np.array([x*c+z*s, .74, -.75-x*s+z*c]); corners = [at(-.65, 0), at(.65, 0), at(.1, -.3)]
     h.move(.3, head=[0, 1.5, .1], look=(0, -35))
     for k, q in enumerate(corners): h.move(.4, right=q, right_rot=quat(0, -30)); k == 1 and save(h, 'marking'); h.press('right', 'a')
     h.frames(5); h.push('right', 1, .4); h.push('left', -1, .3); save(h, 'adjusting'); h.move(.2, right=[.3, .9, .2]); mark = h.mark(); h.press('right', 'a'); h.wait('Passthrough box saved', mark); h.wait('to hidden', mark); b = saved_box(h)
@@ -107,7 +107,7 @@ def box_marking():
 @test
 def box_cancel():
     """B while marking keeps the old box"""
-    h = ready(BOX); old = saved_box(h); page(h, 'Boxes'); h.show('Mark it again', (900, 600)); h.click('Mark it again'); h.wait('to foveation_settings'); h.move(.2, right=[1, 1, -1]); h.press('right', 'a'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(saved_box(h) == old, 'the box is unchanged')
+    h = ready(BOX); old = saved_box(h); page(h, 'Room'); h.show('Mark it again', (900, 600)); h.click('Mark it again'); h.wait('to foveation_settings'); h.move(.2, right=[1, 1, -1]); h.press('right', 'a'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(saved_box(h) == old, 'the box is unchanged')
     # too small: the second corner on top of the first is refused
     time.sleep(.3); h.show('Mark it again', (900, 600)); h.click('Mark it again'); h.wait('to foveation_settings', m); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); h.press('right', 'a'); h.frames(20); check(saved_box(h) == old and not h.seen('box saved'), 'a box without a size is refused')
 
@@ -191,7 +191,7 @@ def check_points():
 @test
 def fine_tune():
     """moving the box by hand, and leaving without a change"""
-    h = ready(BOX); page(h, 'Debug'); h.show('Fine-tune', (900, 600)); h.click('Fine-tune'); h.wait('to foveation_settings'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(not h.seen('scanadjust', m), 'no change, nothing written'); h.click('Fine-tune'); h.wait('to foveation_settings', m); h.move(.2, right=[0, 1, -.4], right_rot=quat())
+    h = ready(BOX); page(h, 'Room'); h.show('Move it by hand', (900, 600)); h.click('Move it by hand'); h.wait('to foveation_settings'); m = h.mark(); h.press('right', 'b'); h.wait('to settings', m); check(not h.seen('scanadjust', m), 'no change, nothing written'); h.click('Move it by hand'); h.wait('to foveation_settings', m); h.move(.2, right=[0, 1, -.4], right_rot=quat())
     with h.lock: h.right.a = True
     h.frames(5); h.move(1, right=[-.2, 1, -.6], right_rot=quat(40))
     with h.lock: h.right.a = False
@@ -205,18 +205,21 @@ class Guard:
         s.h, s.yaw, s.shift, s.sent = h, yaw, np.array(shift), 0; g = lambda *r: np.stack(np.meshgrid(*(np.arange(a, b+1e-6, .1) for a, b in r)), -1).reshape(-1, 3)
         s.wall, s.stool, s.lamp = g((-1.9, 1.9), (.1, 2.4), (-2, -2)), g((1.1, 1.4), (.1, .3), (-.2, .1)), g((-.1, .1), (2.1, 2.2), (-.1, .1)); s.dots = np.concatenate([s.wall, s.stool, s.lamp])
         s.edge = np.array([[x*.4-2, .03, -2, x*.4-1.6, .03, -2] for x in range(10)]); s.table = dict(name='Furniture 1', kind='box', width=.8, depth=.5, height=.7); s.table.update(zip('xz', s.room([-1, 0, -.6])[[0, 2]]), yaw=.2-yaw)
-        s.sock = socket.create_server(('127.0.0.1', 47601)); threading.Thread(target=s._serve, daemon=True).start()
+        s.more = []; s.sock = socket.create_server(('127.0.0.1', 47601)); threading.Thread(target=s._serve, daemon=True).start()
     def _serve(s):
         while True:
-            c, _ = s.sock.accept(); head = dict(version=1, room='made-up', floor=.585, dots=len(s.dots), lines=len(s.edge), suggestions=[s.table]); mm = lambda a: np.rint(a*1000).astype('<i2').tobytes(); b = json.dumps(head).encode()+b'\n'+mm(s.room(s.dots))+mm(s.room(s.edge.reshape(-1, 3)))
+            c, _ = s.sock.accept(); head = dict(version=1, room='made-up', floor=.585, dots=len(s.dots), lines=len(s.edge), suggestions=[s.table, *s.more]); mm = lambda a: np.rint(a*1000).astype('<i2').tobytes(); b = json.dumps(head).encode()+b'\n'+mm(s.room(s.dots))+mm(s.room(s.edge.reshape(-1, 3)))
             c.sendall(b); c.shutdown(socket.SHUT_WR); c.recv(1); c.close(); s.sent += 1
     def turned(s, a): c, n = math.cos(a), math.sin(a); return np.array([[c, 0, n], [0, 1, 0], [-n, 0, c]])
     def room(s, p): return (np.asarray(p, float)-s.shift)@s.turned(s.yaw)
     def find(s):
         """answers a Find my room that was just started"""
         q = s.h.wait(r'scanrec start \d+ (\d+)', s.m); i = int(q[1])//1000000; time.sleep(.3); s.h.tell('debug.roomscan.place', f'{i} made-up {s.yaw} {s.shift[0]} {s.shift[1]} {s.shift[2]}'); s.h.tell('debug.roomscan.box', f'{i} 0 .75 9 0 1.3 .3'); s.h.wait('Room found', s.m); s.h.wait('to hidden', s.m); time.sleep(.3)
-def with_guard(**on):
-    h = ready(dict(room_guard=on)); g = Guard(h); m = h.mark(); page(h, 'Room'); save(h, 'page-start'); h.click('Find my room'); g.m = m; g.find(); any(on.get(k) for k in ('dots', 'outline')) and h.wait('Floor plan of made-up', m); return h, g
+def with_guard(walls=None, **on):
+    """walls: boundaries that are there already, places in the headset's coordinates"""
+    h = ready(dict(room_guard=on, **({} if walls is None else dict(room_boundaries_version=2, room_boundaries=[to_room(**w) for w in walls])))); g = Guard(h); m = h.mark(); page(h, 'Room'); save(h, 'page-start'); h.click('Find my room'); g.m = m; g.find(); any(on.get(k) for k in ('dots', 'outline')) and h.wait('Floor plan of made-up', m); return h, g
+def to_room(name, x, y, z, yaw=0., kind='wall', yaw0=.4, shift=(.3, -.585, -.2), **k):
+    c, n = math.cos(yaw0), math.sin(yaw0); q = (np.array([x, y, z])-shift)@np.array([[c, 0, n], [0, 1, 0], [-n, 0, c]]); return dict(dict(name=name, room='made-up', kind=kind, enabled=True, x=q[0], y=q[1], z=q[2], yaw=yaw-yaw0, width=1., depth=.05, above=1., below=1.), **k)
 def stand(h, x, z, look=(0, 0), y=1.6, left=None, right=None): h.move(.3, head=[x, y, z], look=look, left=left or [x-.15, 1, z+.1], right=right or [x+.15, 1, z+.1]); time.sleep(.8)
 def tint(p, points, channel=0, e=0, r=4):
     """how much stronger a colour is than the other two, on average over those points that are in view"""
@@ -265,8 +268,8 @@ def guard_boundaries():
     with h.lock: h.right.a = True
     time.sleep(.3); h.move(.8, right=[-.4, 1, .9]); time.sleep(.2)
     with h.lock: h.right.a = False
-    save(h, 'moving'); h.press('right', 'b'); h.wait('to settings', m); time.sleep(.3); near(at(boundaries(h)[1]), [1.05, .45, .3], .006, 'moved by a quarter of the movement'); h.show('##guard_on', (900, 600)); h.click('##guard_on'); time.sleep(.3); check(not boundaries(h)[1]['enabled'], 'switched off')
-    h.menu(); stand(h, 1.05, .75, look=(0, -55)); v = orange('box-off', q); check(v < 40, f'then it does not show ({v})'); stand(h, 0, 1.4); page(h, 'Room'); h.show('Delete this boundary', (900, 600)); h.click('Delete this boundary'); time.sleep(.2); check(len(boundaries(h)) == 2, 'one press deletes nothing'); h.click('Press again to delete'); time.sleep(.3); check([b['name'] for b in boundaries(h)] == ['Wall'], 'the second one does')
+    save(h, 'moving'); h.press('right', 'b'); h.wait('to settings', m); time.sleep(.3); near(at(boundaries(h)[1]), [1.05, .45, .3], .006, 'moved by a quarter of the movement'); h.show('##object_on', (900, 600)); h.click('##object_on'); time.sleep(.3); check(not boundaries(h)[1]['enabled'], 'switched off')
+    h.menu(); stand(h, 1.05, .75, look=(0, -55)); v = orange('box-off', q); check(v < 40, f'then it does not show ({v})'); stand(h, 0, 1.4); page(h, 'Room'); h.show('Delete it', (900, 600)); h.click('Delete it'); time.sleep(.2); check(len(boundaries(h)) == 2, 'one press deletes nothing'); h.click('Press again to delete'); time.sleep(.3); check([b['name'] for b in boundaries(h)] == ['Wall'], 'the second one does')
 
 @test
 def guard_wall_row():
@@ -326,7 +329,7 @@ def edit_walls():
 @test
 def edit_boxes():
     """point at the cutout box: choose, drag, resize, and the window takes its own clicks"""
-    h = ready(BOX); page(h, 'Boxes'); h.move(.2, head=[0, 1.5, .6], look=(0, -25)); m = h.mark(); h.show('Edit by pointing', (900, 600)); h.click('Edit by pointing'); h.wait('Room editor opened', m); h.wait('to foveation_settings', m); h.frames(8); hand = (.1, 1.4, .4); one = lambda: h.config()['box_layouts'][0]['boxes'][0] if 'box_layouts' in h.config() else saved_box(h); b = one(); p = save(h, 'open'); check(p.eye(0)[-60, 300, 3] < 10, 'the real room is visible everywhere')
+    h = ready(BOX); page(h, 'Room'); h.move(.2, head=[0, 1.5, .6], look=(0, -25)); m = h.mark(); h.show('Edit by pointing', (900, 600)); h.click('Edit by pointing'); h.wait('Room editor opened', m); h.wait('to foveation_settings', m); h.frames(8); hand = (.1, 1.4, .4); one = lambda: h.config()['box_layouts'][0]['boxes'][0] if 'box_layouts' in h.config() else saved_box(h); b = one(); p = save(h, 'open'); check(p.eye(0)[-60, 300, 3] < 10, 'the real room is visible everywhere')
     c, s = math.cos(b['yaw']), math.sin(b['yaw']); at = lambda x, y, z: np.array([b['x']+x*c+z*s, b['y']+y, b['z']-x*s+z*c]); middle = (b['above']-b['below'])/2; depth = (b['front']-b['depth'])/2; body = at(.15, middle, depth)
     choose(h, body, 'Piano', hand=hand); save(h, 'chosen'); right = at(b['width']/2+b['sides'], middle, depth); m = h.mark(); pull(h, right, right+[.2*c, 0, -.2*s], hand=hand); h.wait('changed Piano', m); d = one(); near(d['width'], b['width']+.2, .01, 'wider by what the side was dragged'); near(d['x']-d['width']/2*c, b['x']-b['width']/2*c, .006, 'the left side stays')
     h.click('Undo'); time.sleep(.2); near([one()[k] for k in ('x', 'z', 'width')], [b[k] for k in ('x', 'z', 'width')], 1e-4, 'undone')
@@ -335,6 +338,67 @@ def edit_boxes():
     # the window: a press on it changes nothing in the room, and works on the window
     old = one(); h.move(.3, look=(38, -5)); h.direct = False; h.click('Delete it'); time.sleep(.3); check(not h.config()['box_layouts'][0]['boxes'], 'a press on the window with the trigger'); h.direct = True; h.click('Undo'); time.sleep(.2); check(all(one()[k] == old[k] for k in 'xyz'), 'undone'); m = h.mark(); h.click('Done'); h.wait('Room editor closed', m); h.wait('to settings', m)
 
+def segment(h, label, k, n):
+    """press the kth of n parts of an item"""
+    h.show(label, (900, 600)); h.fresh(); r = h.find(label)[1]; h.point(r[0]+(r[2]-r[0])*(k+.5)/n, (r[1]+r[3])/2); h.fresh(); h.press('right', 'trigger'); time.sleep(.3)
+def tap(h, label, x, y):
+    """point at a place in an item, from its middle in pixels, and pull the trigger"""
+    r = h.find(label)[1]; h.point((r[0]+r[2])/2+x, (r[1]+r[3])/2+y); h.fresh(); h.press('right', 'trigger'); time.sleep(.2)
+HOUSE = [dict(name='Wall', x=0, y=1, z=-1.2), dict(name='Wall 2', x=-1, y=1, z=-.2, yaw=math.pi/2, width=2.), dict(name='Desk', kind='box', x=1.2, y=.7, z=-.5, width=.8, depth=.5, above=0, below=.7), dict(name='Step', kind='edge', x=.5, y=.02, z=1.4, above=.01, below=.01), dict(name='Upstairs', x=0, y=3.8, z=-.8), *(dict(name=f'Stair {k+1}', kind='box', x=2.4, y=.2*k+.2, z=-.3*k, width=.9, depth=.3, above=0, below=.2) for k in range(8))]
+
+@test
+def room_page():
+    """one page for everything: map, list, the same settings for all kinds, and turning one kind into another"""
+    h, g = with_guard(HOUSE); stand(h, 0, 0); m = h.mark(); page(h, 'Room'); save(h, 'top'); get = lambda n: next(b for b in boundaries(h) if b['name'] == n); height = lambda b: (b['y']-b['below'], b['y']+b['above'])
+    h.show('##room_map', (900, 600)); time.sleep(.3); save(h, 'map'); r = h.find('##room_map')[1]; print('  map', r)
+    h.show('Edit by pointing', (900, 600)); h.fresh(); save(h, 'list'); h.find('##boundary Wall'); h.click('Further'); h.fresh(); h.find('Nearer'); save(h, 'list2'); h.click('Nearer')
+    # the map: up is where the user looks, 80 pixels for a metre
+    h.show('##room_map', (900, 600)); h.fresh(); tap(h, '##room_map', 1.2*80, -.5*80); h.show('##object_top', (900, 600)); h.fresh(); save(h, 'one'); h.click('##object_on'); time.sleep(.3); check(not get('Desk')['enabled'] and get('Wall')['enabled'], 'chosen on the map: the desk')
+    h.show('##room_map', (900, 600)); h.show('Edit by pointing', (900, 600)); h.click('##boundary Wall 2'); h.show('##object_on', (900, 600)); h.click('##object_on'); time.sleep(.3); check(not get('Wall 2')['enabled'], 'chosen in the list'); h.show('Edit by pointing', (900, 600)); h.click('##on boundary Desk'); time.sleep(.3); check(get('Desk')['enabled'], 'switched on again in the list')
+    # another kind
+    before = get('Wall 2'); segment(h, '##object_type', 3, 4); c = h.config(); check(len(boundaries(h)) == len(HOUSE)-1 and [b['name'] for b in c['box_layouts'][0]['boxes']] == ['Piano', 'Wall 2'], 'the wall is a cutout now'); save(h, 'cutout'); h.show('##object_one_sided', (900, 600)); check(True, 'and is still the chosen one')
+    segment(h, '##object_type', 0, 4); after = get('Wall 2'); near([after[k] for k in ('x', 'z', 'yaw', 'width')], [before[k] for k in ('x', 'z', 'yaw', 'width')], .001, 'and a wall again, in the same place'); near(height(after), height(before), .001, 'with the same height'); check(len(h.config()['box_layouts'][0]['boxes']) == 1, 'without the cutout')
+    h.menu()
+
+@test
+def edit_grip():
+    """the grip takes hold of anything at once; walls get another height by their upper edge, or are lifted; sliders for the exact height"""
+    h, g = with_guard([HOUSE[0], HOUSE[2]]); h.move(.3, head=[0, 1.6, 1.4], look=(0, -10)); edit(h); hand = np.array([.2, 1.4, 1.2]); get = lambda n: next(b for b in boundaries(h) if b['name'] == n); height = lambda b: np.array([b['y']-b['below'], b['y']+b['above']])+g.shift[1]
+    def grip(down):
+        with h.lock: h.right.squeeze = 1. if down else 0.
+        h.frames(6)
+    start = get('Wall'); m = h.mark(); aim_at(h, (0, 1.2, -1.2), hand); grip(1); h.wait('chose Wall$', m); h.move(.4, right=hand+[.2, .05, 0]); grip(0); b = get('Wall'); near(height(b), height(start), .001, 'a small movement up does not lift the wall'); check(abs(b['x']-start['x'])+abs(b['z']-start['z']) > .15, 'but it moved to the side'); h.click('Undo'); time.sleep(.2)
+    aim_at(h, (0, 1.2, -1.2), hand); grip(1); h.move(.4, right=hand+[0, .62, 0]); save(h, 'lifted'); grip(0); near(height(get('Wall')), height(start)+.5, .06, 'lifted clearly, it goes up'); h.click('Undo'); time.sleep(.2); near(height(get('Wall')), height(start), .001, 'undone')
+    # the upper edge, away from the dot in its middle
+    aim_at(h, (.3, 1.985, -1.2), hand); save(h, 'edge'); grip(1); aim_at(h, (.3, 1.4, -1.2), hand); grip(0); near(height(get('Wall')), [height(start)[0], 1.415], .03, 'only the top came down'); h.click('Undo'); time.sleep(.2)
+    m = h.mark(); aim_at(h, (1.2, .5, -.3), hand); grip(1); grip(0); h.wait('chose Desk$', m); h.fresh(); save(h, 'window'); h.move(.3, look=(38, -5)); segment(h, '##object_type', 3, 4); check([b['name'] for b in h.config()['box_layouts'][0]['boxes']] == ['Piano', 'Desk'], 'another kind, in the window'); save(h, 'window-cutout'); h.show('Undo', (300, 300)); h.click('Undo'); time.sleep(.3); check(get('Desk')['kind'] == 'box' and len(h.config()['box_layouts'][0]['boxes']) == 1, 'undone')
+
+@test
+def guard_stairs():
+    """somebody who goes upstairs: walls stand on that floor, and those of the other floor are not in the way"""
+    h, g = with_guard(HOUSE, boundaries=True); on = lambda name: int((lambda a: ((a[..., 0] > a[..., 2]+60) & (a[..., 0] > 120)).sum())(save(h, name).eye(0).astype(int)))
+    stand(h, 0, -.8); down = on('down'); h.move(4, head=[0, 4.4, -.4], left=[-.3, 3.8, -.3], right=[.3, 3.8, -.3]); time.sleep(.8); up = on('up'); check(down > 300 and up > 300, f'a wall on each floor ({down}, {up})'); h.move(.3, look=(0, -70)); time.sleep(.5); save(h, 'floor')
+    page(h, 'Room'); h.fresh(); save(h, 'page'); h.move(.2, look=(0, -10)); h.show('Mark walls', (900, 600)); h.click('Mark walls'); h.wait('to foveation_settings'); m = h.mark()
+    for q in ((-.4, 3.9, -.9), (.4, 3.9, -.9)): h.move(.3, right=q, right_rot=quat()); h.press('right', 'a')
+    h.wait('Boundary saved', m); h.press('right', 'b'); time.sleep(.3); b = boundaries(h)[-1]; low, high = b['y']-b['below']-.585, b['y']+b['above']-.585; print(f'  from {low:.2f} to {high:.2f} m'); near(low, 2.8, .15, 'it stands on the floor above'); check(1.8 < high-low < 2.6, 'with the usual height')
+
+@test
+def guard_added():
+    """more is recorded for the saved room: the app asks for the new floor plan, with an upper floor, and keeps the floors apart"""
+    h, g = with_guard([], dots=True, outline=True, outline_strength=.8); h.tell('debug.roomscan.plan', '100 0'); time.sleep(3); check(g.sent == 1, 'the first number changes nothing')
+    page(h, 'Room'); h.show('Add to it', (900, 600)); save(h, 'page'); m = h.mark(); h.click('Add to it'); q = h.wait(r'scanrec start .* (\w+)$', m); check(q[1] == 'add', 'the PC hears that it belongs to the room'); recording(h, m); h.press('right', 'a'); h.wait('scanrec stop', m); time.sleep(.5); h.menu()
+    up = lambda p: p+[0, 2.8, 0]; g.dots = np.concatenate([g.dots, up(g.wall)]); e = g.edge.copy(); e[:, [1, 4]] += 2.8; g.edge = np.concatenate([g.edge, e]); g.more = [dict(g.table, name='Furniture 1 on floor 2', y=.585+2.8, x=g.table['x']+.6)]
+    h.status(); m = h.mark(); h.tell('debug.roomscan.plan', '200 1'); h.wait('The saved room changed on the PC', m); h.wait('Floor plan of made-up', m); check(g.sent == 2, 'and gets the new floor plan')
+    red = lambda name, top=0: (lambda a: (int(((a[..., 0] > a[..., 2]+70) & (a[..., 0] > a[..., 1]+70)).sum())))(save(h, name).eye(0)[top:].astype(int)); stand(h, 0, -1.6); low = red('down'); h.move(4, head=[0, 4.4, -1.6], left=[-.15, 3.8, -1.5], right=[.15, 3.8, -1.5]); time.sleep(.8); high = red('up'); h.move(.4, look=(0, -75)); time.sleep(.6); through = red('up-floor', 520); check(low > 100 and high > 100, f'dots on both floors ({low}, {high})'); check(through < 20, f'and none through the floor ({through})')
+    h.status(); page(h, 'Room'); h.show('Take it out', (900, 600)); save(h, 'undo'); m = h.mark(); h.click('Take it out'); time.sleep(.3); check(not h.seen('scanroom undo', m), 'asks first'); h.click('Press again to take it out'); h.wait('scanroom undo', m); h.show('##guard_suggestion', (900, 600)); h.click('##guard_suggestion'); time.sleep(.4); h.click('Furniture 1 on floor 2'); time.sleep(.3); h.show('Add it', (900, 600)); h.click('Add it'); time.sleep(.3); near(boundaries(h)[0]['y']-boundaries(h)[0]['below'], .585+2.8, .01, 'a suggestion for the upper floor stands on it')
+
+@test
+def guard_many():
+    """500 walls, boxes and edges: the page works, and frames keep coming"""
+    many = [dict(name=f'Thing {k}', kind=('wall', 'box', 'edge')[k % 3], x=.7*(k % 25)-8, y=1, z=.7*(k//25)-7, yaw=.3*(k % 20), width=.5, depth=.3 if k % 3 == 1 else .05) for k in range(500)]
+    h, g = with_guard(many); stand(h, 0, 0); rate = lambda: (lambda a, t: (time.sleep(3), (struct.unpack_from('<I', h.capture.header(), 20)[0]-a)/(time.time()-t))[1])(struct.unpack_from('<I', h.capture.header(), 20)[0], time.time())
+    print(f'  {rate():.0f} frames a second around the walls'); save(h, 'walls'); page(h, 'Room'); h.fresh(); save(h, 'page'); v = rate(); print(f'  {v:.0f} on the page'); segment(h, '##room_zoom', 2, 3); h.fresh(); h.show('##room_map', (900, 600)); h.fresh(); save(h, 'everything'); check(len(boundaries(h)) == 500, 'all are there'); h.show('Mark walls', (900, 600)); _, _, enabled = h.find('Mark walls'); check(not enabled, 'and no more can be marked')
+
 @test
 def own_distance():
     """boxes appear from the common distance, from their own, or always"""
@@ -342,7 +406,7 @@ def own_distance():
     import cv2
     def hole(name, place): h.move(.3, **place); time.sleep(1); p = save(h, name, h.settle()); q = cv2.distanceTransform(in_box(p, 0, box, 1)[0].astype('u1'), cv2.DIST_L2, 5) > 11; check(q.mean() > .01, f'{name}: the box is in view'); return (p.eye(0)[..., 3][q] <= 5).mean()
     check(hole('far', far) < .15, 'not from 1.8 m'); check(hole('close', close) > .98, 'from 50 cm'); check(hole('far-again', far) < .15, 'and gone again')
-    def choice(text): page(h, 'Boxes'); h.show('##shown_from', (900, 600)); h.click('##shown_from'); time.sleep(.3); h.click(text); time.sleep(.3); h.menu(); time.sleep(.5)
+    def choice(text): page(h, 'Room'); h.show('##shown_from', (900, 600)); h.click('##shown_from'); time.sleep(.3); h.click(text); time.sleep(.3); h.menu(); time.sleep(.5)
     choice('Always'); check(hole('always', far) > .98, 'always'); b = h.config()['box_layouts'][0]['boxes'][0]; check(b['shown_from'] == 'always', 'saved')
     choice('At its own distance'); check(hole('own', far) < .15, 'its own distance starts at the common 70 cm'); check(h.config()['box_layouts'][0]['boxes'][0]['shown_from'] == 'own', 'saved')
 

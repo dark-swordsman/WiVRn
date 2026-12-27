@@ -195,7 +195,7 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 	if (not loaded.empty() and loaded == room.room)
 	{
 		if (o.outline and line_count)
-			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {o.outline_range, o.outline_range / 2, o.outline_strength, 1000}, true});
+			fixed_draws.push_back({uint32_t(dots.sorted.size()), line_count, {o.outline_range, o.outline_range / 2, o.outline_strength, 0.3}, true});
 		if (o.dots)
 			for (const auto & [first, count]: dots.near(who, o.show))
 				fixed_draws.push_back({first, count, {o.show, o.full, o.dots_strength, o.above}});
@@ -203,7 +203,7 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 
 	const auto add = [&](const passthrough_box & box, uint32_t colour, glm::vec4 fade) {
 		const uint32_t first = marks.size();
-		room_guard::draw(marks, box, colour);
+		room_guard::draw(marks, box, colour, fade.x > 0);
 		if (marks.size() > max_moving)
 			marks.resize(first);
 		else
@@ -223,7 +223,7 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 		if (b.light <= 0 or not set.here(b, room))
 			continue;
 		if (show_all)
-			add(b.box, i == set.selected ? room_guard::colour(0.1, 1, 0.25) : room_guard::colour(1, 0.45, 0), {0, 0, b.enabled ? 0.8f : 0.3f, 0});
+			add(b.box, i == set.selected and not set.cutout_chosen ? room_guard::colour(0.1, 1, 0.25) : room_guard::colour(1, 0.45, 0), {0, 0, b.enabled ? 0.8f : 0.3f, 0});
 		else if (const float show = b.from.distance(o.show); std::isinf(show))
 			add(b.box, room_guard::colour(1, 0.3, 0), {0, 0, b.light * o.boundaries_strength, 0});
 		else

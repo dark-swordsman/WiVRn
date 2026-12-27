@@ -115,6 +115,12 @@ static void moving()
 	CHECK(near(m.origin, b.origin + glm::vec3{0.2, 0.1, -0.3}) and near(m.yaw, 0.3) and near(m.width, 1));
 	m = d.move(shape::box, r, b); // stays on the floor
 	CHECK(near(m.origin, b.origin + glm::vec3{0.2, 0, -0.3}));
+	// Until it is lifted clearly, then it follows without a jump
+	for (shape s: {shape::box, shape::wall})
+	{
+		const auto up = [&](float y) { return d.move(s, {eye + glm::vec3{0, y, 0}, from_to(eye, p).dir}, b).origin.y - b.origin.y; };
+		CHECK(near(up(0.11), 0) and near(up(-0.11), 0) and near(up(0.13), 0.01) and near(up(0.5), 0.5 - lift) and near(up(-0.5), lift - 0.5));
+	}
 	// The stick turns it around the place where it is held
 	auto t = d;
 	t.turned = 0.5;
@@ -146,8 +152,41 @@ static void walls()
 	CHECK(near(between(b, l, l + glm::vec3{0.01, 0, 0}).width, 1));
 }
 
+// Near an edge it is that side, elsewhere the thing itself
+static void edges()
+{
+	auto b = thing(0.4); // 1 m wide, 0.8 m high
+	const glm::vec3 eye{0.1, 1.6, 0.5};
+	const auto at = [&](shape s, float x, float y) {
+		const auto v = b.get_volume();
+		return pick_edge(b, s, from_to(eye, v.center + glm::transpose(v.to_box) * glm::vec3{x, y, v.half.z})).first;
+	};
+	for (shape s: {shape::wall, shape::box})
+		CHECK(at(s, 0.1, 0.37) == handle::top and at(s, -0.2, -0.37) == handle::bottom and at(s, 0, 0) == handle::none and at(s, 0.3, 0.2) == handle::none);
+	CHECK(at(shape::wall, 0.47, 0) == handle::right and at(shape::wall, -0.47, 0.1) == handle::left and at(shape::box, 0.47, 0) == handle::none);
+	CHECK(at(shape::cutout, 0.1, 0.37) == handle::none and at(shape::edge, 0.47, 0) == handle::none);
+	CHECK(pick_edge(b, shape::wall, from_to(eye, {3, 1, 0})).first == handle::none);
+	b.above = b.below = 0.05; // of a low one, enough is left to move it
+	CHECK(at(shape::box, 0, 0) == handle::none and at(shape::box, 0, 0.045) == handle::top);
+}
+
+static void levels()
+{
+	auto b = thing();
+	set_top(b, 2.4);
+	set_bottom(b, 0.1);
+	CHECK(near(heights(b).first, 0.1) and near(heights(b).second, 2.4) and near(b.origin.y, 1));
+	set_bottom(b, 9); // never inside out
+	CHECK(near(heights(b).second, 2.4) and heights(b).first < 2.39f);
+	set_bottom(b, 1.5); // above the corner that was touched
+	set_top(b, -3);
+	CHECK(near(heights(b).first, 1.5) and heights(b).second > 1.51f);
+}
+
 int main()
 {
+	edges();
+	levels();
 	hitting();
 	picking();
 	sides();

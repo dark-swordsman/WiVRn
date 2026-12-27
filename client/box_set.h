@@ -121,8 +121,9 @@ struct box_layout
 class box_set
 {
 public:
-	// Every box in view costs one ray test for every pixel. 8 is plenty for a desk or a cockpit, and keeps the worst case bounded
-	static constexpr size_t max_boxes = 1 + passthrough_box::max_extra;
+	static constexpr size_t max_boxes = 32;
+	// Every box in view costs one ray test for every pixel: only the nearest ones are drawn, so that the worst case stays bounded
+	static constexpr size_t max_drawn = 1 + passthrough_box::max_extra;
 	static constexpr size_t max_layouts = 8;
 
 	std::vector<box_layout> layouts;

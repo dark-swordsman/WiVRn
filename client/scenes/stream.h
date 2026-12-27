@@ -194,8 +194,7 @@ private:
 		tracking,
 		theme,
 		system,
-		passthrough_box,
-		boundaries,
+		room,
 		debug,
 	};
 	settings_page current_settings_page = settings_page::video;
@@ -233,6 +232,7 @@ private:
 		bool ok_held = true;
 		bool find = false; // short recording, to find the saved room
 		bool automatic = false; // started without the user asking
+		bool add = false; // becomes a part of the saved room
 		bool jumped = false; // the headset moved its coordinates during the recording
 		uint32_t stage_changes = 0;
 		stream_tab back = stream_tab::settings; // where to go afterwards
@@ -289,7 +289,8 @@ private:
 		bool cancel_held = true;
 		std::optional<std::pair<glm::vec3, glm::quat>> grab;
 		// Walls are marked in a row, each from the last corner to the next. points: all corners so far
-		float top = 2, bottom = 0; // metres above the floor
+		float top = 2, bottom = 0; // metres above the floor that the user stood on
+		std::vector<float> floors; // that floor for each corner, above the recorded one
 		std::optional<XrTime> cancel_since; // B went down: a short press ends the row, a long one takes the last corner back
 		bool full = false;
 	};
@@ -332,6 +333,9 @@ private:
 
 		// Buttons held at the start are ignored until they are released
 		bool trigger_held = true;
+		bool grab_held = true; // the grip
+		float floor = 0; // height of the recorded floor
+		std::optional<bool> held_by_grip; // while something is dragged
 		bool cancel_held = true;
 		bool on_window = false;
 		bool placed = false; // the window
@@ -348,6 +352,7 @@ private:
 	void editor_put(const room_editor::thing & t, const ::passthrough_box & box);
 	room_edit::shape editor_shape(const room_editor::thing & t) const;
 	void editor_select(std::optional<room_editor::thing> t);
+	void editor_align(const room_editor::thing & t, const room_edit::drag & d, ::passthrough_box & box, const std::vector<room_editor::thing> & things) const;
 	void editor_remember(const std::string & what);
 	void editor_undo();
 	std::vector<room_guard::mark> editor_marks() const; // in the coordinates of the room
@@ -355,6 +360,8 @@ private:
 	wivrn::gui::settings_context make_settings_context();
 	std::optional<guard_view> guard;
 	guard_loader guard_pc;
+	std::string plan_age; // of the saved room on the PC, it changes when something is added to it
+	XrTime plan_age_time = 0;
 	std::string guard_shown; // room of the floor plan that guard has
 	size_t guard_suggestion = 0;
 	XrTime guard_time = 0, guard_begin = 0, box_time = 0;
@@ -367,7 +374,7 @@ private:
 	bool update_guard(XrTime now); // false if there is nothing to draw
 	void draw_guard(uint32_t view, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrPosef, view_count> & eyes);
 	wivrn::gui::guard_context guard_settings();
-	bool gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<::passthrough_box(glm::vec3, glm::vec3)> & wall);
+	bool gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<::passthrough_box(glm::vec3, glm::vec3, float, float)> & wall);
 	bool save_boundary(const char * name, room_guard::boundary::shape kind, const ::passthrough_box & box);
 	void gui_boundary_tool(XrTime predicted_display_time, float predicted_display_period);
 
@@ -381,7 +388,7 @@ private:
 	void log_box() const;
 	void check_found_room();
 	void cancel_scan();
-	void start_scan(bool find, bool automatic);
+	void start_scan(bool find, bool automatic, bool add = false);
 	void update_auto_find(XrTime predicted_display_time);
 	void show_toast(std::string text, bool longer = false);
 	// Returns false when nothing must be drawn, to keep the picture clean

@@ -53,6 +53,11 @@ public:
 
 	// Starts loading, unless it is at it or has failed a moment ago
 	void want(double now);
+	// The room has changed: no need to wait after the last time
+	void again()
+	{
+		next_try = 0;
+	}
 	bool loading() const
 	{
 		return busy;
@@ -64,6 +69,7 @@ class guard_view
 {
 public:
 	static constexpr uint32_t view_count = 2;
+	static constexpr size_t max_moving = 24'000; // boundaries and suggestions, written every frame
 
 private:
 	struct draw_call
@@ -77,7 +83,6 @@ private:
 	vk::raii::PipelineLayout layout = nullptr;
 	vk::raii::Pipeline pipeline = nullptr;
 
-	static constexpr size_t max_moving = 16'000; // boundaries and suggestions, written every frame
 	buffer_allocation fixed; // dots, then lines of the outline
 	buffer_allocation moving;
 	std::vector<draw_call> fixed_draws;

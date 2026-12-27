@@ -49,6 +49,9 @@ float light(vec3 p)
 {
 	if (fade.x <= 0.0)
 		return fade.z;
+	// On the floor below: see storey in client/room_guard.h
+	if (who[0].w > 0.0 && p.y < who[0].y - 2.1)
+		return 0.0;
 	float d = 1e6;
 	for (int i = 0; i < 3; ++i)
 		if (who[i].w > 0.0 && p.y <= who[i].y + fade.w)

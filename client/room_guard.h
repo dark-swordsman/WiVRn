@@ -79,7 +79,7 @@ struct boundary
 	float light = 0; // 0 to 1
 };
 
-constexpr size_t max_boundaries = 48;
+constexpr size_t max_boundaries = 500;
 // The same limits as in room-scan/guard.py
 constexpr size_t max_dots = 40'000;
 constexpr size_t max_lines = 8'000;
@@ -88,6 +88,8 @@ constexpr uint16_t port = 47601;
 
 // Horizontal distance from a point to a box, 0 inside. The height does not matter
 float distance(const passthrough_box & b, glm::vec3 p);
+// Things whose top is this far below the head are on another floor: nobody is that tall
+constexpr float storey = 2.1;
 // Nearest part of the body that could touch it. Low things count for all, things overhead only for a hand (or head) that is up there
 float distance(const passthrough_box & b, const body & who, float above);
 
@@ -100,6 +102,7 @@ struct set
 	settings options;
 	std::vector<boundary> boundaries;
 	size_t selected = 0;
+	bool cutout_chosen = false; // not saved: the menu shows a passthrough box instead, box_set::selected
 
 	bool any() const
 	{
@@ -195,8 +198,15 @@ constexpr uint32_t colour(float r, float g, float b, float a = 1)
 	return c(r) | c(g) << 8 | c(b) << 16 | c(a) << 24;
 }
 
-// Edges of a boundary and a grid on its upright sides
-void draw(std::vector<mark> & out, const passthrough_box & b, uint32_t colour);
+// Height of the floor that the user stands on, for marking on stairs and other floors. head: above the recorded floor.
+// Below 2 m it is that floor: people are of different sizes, and crouch
+inline float standing_on(float head)
+{
+	return head > 2 ? head - 1.6f : 0;
+}
+
+// Edges of a boundary and a grid on its upright sides. pieces: in short pieces, so that only the part near the user can light up
+void draw(std::vector<mark> & out, const passthrough_box & b, uint32_t colour, bool pieces = true);
 
 // Dots sorted by place, so that only those around the user are drawn
 class dot_grid

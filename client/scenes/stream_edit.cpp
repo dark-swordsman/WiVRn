@@ -117,7 +117,7 @@ void scenes::stream::editor_select(std::optional<room_editor::thing> t)
 	// The settings pages show the same one afterwards
 	if (t)
 	{
-		(t->cutout ? config.boxes.selected : config.guard.selected) = t->index;
+		room_objects::choose(config.guard, config.boxes, {t->cutout, t->index});
 		spdlog::info("Room editor: chose {}", t->cutout ? config.boxes.boxes()[t->index].name : config.guard.boundaries[t->index].name);
 	}
 }
@@ -189,8 +189,15 @@ bool scenes::stream::update_editor(XrTime now, float period)
 	const bool cancel_now = cancel and not e.cancel_held;
 	e.cancel_held = cancel;
 	const bool trigger = application::read_action_float(get_action("right_trigger").first).value_or(std::pair{0, 0.f}).second > constants::gui::trigger_click_thd;
-	const bool pressed = trigger and not e.trigger_held;
+	const bool pressed_trigger = trigger and not e.trigger_held;
 	e.trigger_held = trigger;
+	// The grip takes hold of what it points at, without choosing it first
+	const float squeeze = application::read_action_float(get_action("right_squeeze").first).value_or(std::pair{0, 0.f}).second;
+	const bool grip = squeeze > (e.grab_held ? 0.4f : 0.7f);
+	const bool grabbed = grip and not e.grab_held and not trigger;
+	e.grab_held = grip;
+	const bool pressed = pressed_trigger or grabbed;
+	e.floor = floor_plan() ? floor_plan()->floor + config.boxes.place.shift.y : 0;
 
 	const auto things = editor_things();
 	const auto exists = [&](const std::optional<room_editor::thing> & t) { return t and std::ranges::find(things, *t) != things.end(); };
@@ -219,7 +226,7 @@ bool scenes::stream::update_editor(XrTime now, float period)
 	const glm::vec2 half{constants::stream::editor_width / layer.vp_size.x * layer.size.x / 2, constants::stream::editor_height / layer.vp_size.y * layer.size.y / 2};
 	const bool at_window = aim and reach > 0 and std::abs(there.x) < half.x and std::abs(there.y) < half.y;
 	// A press belongs to where it began
-	if (not trigger or pressed)
+	if (not (trigger or grip) or pressed)
 		e.on_window = at_window or list_open;
 
 	if (cancel_now and e.drag)
@@ -287,9 +294,11 @@ bool scenes::stream::update_editor(XrTime now, float period)
 					editor_put({false, j.boundary}, room_edit::between(e.joint_start[i], l, r));
 				}
 			}
+			if (s != room_edit::shape::cutout and s != room_edit::shape::edge)
+				editor_align(t, d, box, things);
 			editor_put(t, box);
 		}
-		if (not trigger)
+		if (not(*e.held_by_grip ? grip : trigger))
 		{
 			const auto b = editor_box(t);
 			const bool same = glm::distance(b.origin, d.start.origin) < 0.004f and std::abs(b.yaw - d.start.yaw) < 0.005f and std::abs(b.width - d.start.width) + std::abs(b.depth - d.start.depth) + std::abs(b.above - d.start.above) + std::abs(b.below - d.start.below) < 0.004f;
@@ -330,14 +339,27 @@ bool scenes::stream::update_editor(XrTime now, float period)
 						e.pointed = t;
 						e.reach = h->first;
 					}
+		if (e.pointed and e.over == handle::none)
+			if (const auto [h, distance] = room_edit::pick_edge(editor_box(*e.pointed), editor_shape(*e.pointed), e.ray); h != handle::none)
+			{
+				e.over = h;
+				e.reach = distance;
+			}
 	}
 	if ((e.pointed and std::pair{e.pointed, e.over} != had))
 		buzz(0.15);
 
 	if (pressed and not e.on_window and aim)
 	{
+		if (grabbed and e.pointed and e.pointed != e.selected)
+		{
+			const auto over = e.over;
+			editor_select(e.pointed);
+			e.over = over;
+		}
 		if (e.pointed and e.pointed == e.selected)
 		{
+			e.held_by_grip = grabbed;
 			const auto t = *e.selected;
 			const auto s = editor_shape(t);
 			const auto box = editor_box(t);
@@ -369,11 +391,49 @@ bool scenes::stream::update_editor(XrTime now, float period)
 				}
 			}
 		}
-		else
+		else if (not grabbed)
 			editor_select(e.pointed);
 		buzz(0.6);
 	}
 	return e.on_window;
+}
+
+// Heights jump onto the floor and onto the top or bottom of others nearby
+void scenes::stream::editor_align(const room_editor::thing & t, const room_edit::drag & d, ::passthrough_box & box, const std::vector<room_editor::thing> & things) const
+{
+	const auto [old_bottom, old_top] = room_edit::heights(d.start);
+	const auto [bottom, top] = room_edit::heights(box);
+	const bool body = d.what == handle::body;
+	if (body ? std::abs(bottom - old_bottom) < 1e-4f : d.what != handle::top and d.what != handle::bottom)
+		return;
+	const float y = d.what == handle::top ? top : bottom;
+	float best = 0.05, to = y;
+	const auto consider = [&](float q) {
+		if (const float a = std::abs(q - y); a < best)
+		{
+			best = a;
+			to = q;
+		}
+	};
+	consider(editor->floor);
+	for (const auto & other: things)
+	{
+		if (other == t or other.cutout)
+			continue;
+		const auto b = editor_box(other);
+		// Only what is around: a house has many heights
+		if (room_guard::distance(b, box.origin) > 3)
+			continue;
+		const auto [low, high] = room_edit::heights(b);
+		consider(low);
+		consider(high);
+	}
+	if (body)
+		box.origin.y += to - y;
+	else if (d.what == handle::top)
+		room_edit::set_top(box, to);
+	else
+		room_edit::set_bottom(box, to);
 }
 
 std::vector<room_guard::mark> scenes::stream::editor_marks() const
@@ -390,9 +450,9 @@ std::vector<room_guard::mark> scenes::stream::editor_marks() const
 		const uint32_t colour = e.selected == t ? room_guard::colour(0.1, 1, 0.25, strength) : t.cutout ? room_guard::colour(0.25, 0.65, 1, strength) : room_guard::colour(1, 0.45, 0, strength);
 		auto box = editor_box(t);
 		to_room.move(box);
-		room_guard::draw(res, box, colour);
+		room_guard::draw(res, box, colour, false);
 	}
-	constexpr size_t most = 15'900;
+	constexpr size_t most = guard_view::max_moving - 100;
 	if (res.size() > most)
 		res.resize(most);
 	const auto dot = [&](glm::vec3 p, float size, uint32_t colour) {
@@ -408,6 +468,8 @@ std::vector<room_guard::mark> scenes::stream::editor_marks() const
 		for (handle h: room_edit::handles(s))
 			dot(room_edit::handle_position(box, s, h), h == held ? 0.08 : 0.05, h == held ? room_guard::colour(1, 1, 1) : room_guard::colour(0.1, 1, 0.25));
 	}
+	else if (e.pointed and e.over != handle::none and not e.on_window)
+		dot(room_edit::handle_position(editor_box(*e.pointed), editor_shape(*e.pointed), e.over), 0.06, room_guard::colour(1, 1, 1));
 	if (not e.on_window and (e.drag or e.pointed))
 		dot(e.ray.at(e.drag ? e.drag->reach : e.reach), 0.02, room_guard::colour(1, 1, 1));
 	return res;
@@ -428,25 +490,19 @@ void scenes::stream::gui_room_editor()
 		};
 	};
 	const wivrn::gui::edit_context edit{
-	        .cutout = e.selected and e.selected->cutout and e.selected->index < config.boxes.boxes().size() ? &config.boxes.boxes()[e.selected->index] : nullptr,
-	        .boundary = e.selected and not e.selected->cutout and e.selected->index < config.guard.boundaries.size() ? &config.guard.boundaries[e.selected->index] : nullptr,
+	        .selected = e.selected ? std::optional(room_objects::ref{e.selected->cutout, e.selected->index}) : std::nullopt,
 	        .place_known = guard_ctx.place_known and guard_ctx.trusted,
+	        .floor = e.floor,
 	        .can_undo = not e.before.empty() and not e.drag,
 	        .keep_corners = &e.keep_corners,
 	        .remember = [this](const std::string & what) { editor_remember(what); },
+	        .became = [this, &config] {
+		        if (const auto o = room_objects::chosen(config.guard, config.boxes))
+			        editor_select(room_editor::thing{o->where.cutout, o->where.index}); },
 	        .undo = [this] { editor_undo(); },
 	        .remove = [this, &config] {
 		        editor_remember("");
-		        if (editor->selected->cutout)
-		        {
-			        config.boxes.selected = editor->selected->index;
-			        config.boxes.remove_current();
-		        }
-		        else
-		        {
-			        config.guard.selected = editor->selected->index;
-			        config.guard.remove_current();
-		        }
+		        room_objects::remove(config.guard, config.boxes, {editor->selected->cutout, editor->selected->index});
 		        editor_select(std::nullopt);
 		        config.save(); },
 	        .done = [this] { next_gui_status = stream_tab::settings; },

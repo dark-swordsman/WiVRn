@@ -166,11 +166,11 @@ int main()
 		for (size_t i = 0; i < box_set::max_boxes; ++i)
 			CHECK(s.add("Desk", some_box()));
 		CHECK(not s.add("Desk", some_box()));
-		CHECK(s.boxes()[0].name == "Desk" and s.boxes()[1].name == "Desk 2" and s.boxes()[7].name == "Desk 8");
+		CHECK(s.boxes()[0].name == "Desk" and s.boxes()[1].name == "Desk 2" and s.boxes()[7].name == "Desk 8" and s.boxes().size() > box_set::max_drawn);
 		CHECK(s.free_name("Desk 2", &s.boxes()[1]) == "Desk 2");
 		s.selected = 0;
 		s.remove_current();
-		CHECK(s.boxes().size() == 7 and s.boxes()[0].piano and s.piano());
+		CHECK(s.boxes().size() == box_set::max_boxes - 1 and s.boxes()[0].piano and s.piano());
 		while (s.current())
 			s.remove_current();
 		CHECK(not s.piano() and not s.any_visible());

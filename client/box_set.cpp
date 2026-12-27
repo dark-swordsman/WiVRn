@@ -164,7 +164,9 @@ std::string box_set::shared() const
 		if (not b.anchored or not finite(box) or not box.valid())
 			continue;
 		to_room.move(box);
-		// A line of the Android log holds 4000 characters
+		// A line of the Android log holds 4000 characters: the rest is not shared
+		if (json.tellp() > 2700)
+			break;
 		json << comma << "{\"name\":" << json_string(b.name.size() > 60 ? "Box" : b.name);
 		comma = ",";
 		for (const auto & [key, member]: flags)

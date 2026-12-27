@@ -27,6 +27,7 @@
 #include "gui_settings.h"
 #include "render/imgui_impl.h"
 #include "stage_changes.h"
+#include "utils/pc_property.h"
 #include "utils/i18n.h"
 
 #include <spdlog/spdlog.h>
@@ -85,7 +86,23 @@ bool scenes::stream::update_guard(XrTime now)
 		guard_suggestion = 0;
 	}
 
-	const bool page = gui_status == stream_tab::settings and current_settings_page == settings_page::boundaries;
+	// Something was added to the saved room, or taken out: its name stays, its floor plan does not
+	if (now - plan_age_time > 2'000'000'000)
+	{
+		plan_age_time = now;
+		if (auto age = pc_property("debug.roomscan.plan"); not age.empty() and age != plan_age)
+		{
+			if (not plan_age.empty())
+			{
+				spdlog::info("The saved room changed on the PC");
+				plan.reset();
+				guard_pc.again();
+			}
+			plan_age = std::move(age);
+		}
+	}
+
+	const bool page = gui_status == stream_tab::settings and current_settings_page == settings_page::room;
 	const bool known = room.place_valid and still_there();
 	if (known)
 	{
@@ -149,10 +166,14 @@ void scenes::stream::draw_guard(uint32_t view, const std::array<XrPosef, view_co
 
 wivrn::gui::guard_context scenes::stream::guard_settings()
 {
+	const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), instance.now());
+	const glm::vec3 ahead = head ? head->second * glm::vec3{0, 0, -1} : glm::vec3{0, 0, -1};
 	return {
 	        .place_known = application::get_config().boxes.place_valid,
 	        .trusted = still_there(),
 	        .plan = floor_plan(),
+	        .floor = floor_plan() ? floor_plan()->floor + application::get_config().boxes.place.shift.y : 0,
+	        .user = head ? std::optional(level_pose{.yaw = std::atan2(-ahead.x, -ahead.z), .shift = head->first}) : std::nullopt,
 	        .loading = guard_pc.loading(),
 	        .suggestions = floor_plan() ? &plan->suggestions : nullptr,
 	        .suggestion = &guard_suggestion,
@@ -160,6 +181,12 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 		        spdlog::info("Room warnings: the user says that the room is in the right place");
 		        still_there.found(); },
 	        .find = [this] { start_scan(true, false); },
+	        .add_scan = [this] { start_scan(false, false, true); },
+	        .added = [&] {
+		        int added = 0;
+		        sscanf(plan_age.c_str(), "%*s %d", &added);
+		        return added; }(),
+	        .undo_scan = [] { spdlog::info("scanroom undo"); },
 	        .edit = [this] { open_editor(); },
 	        .mark = [this](room_guard::boundary::shape kind) {
 		        guard_tool = boundary_tool{.kind = kind};
@@ -176,7 +203,7 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 }
 
 // Walls in a row: every corner after the first saves a wall from the corner before. Returns true when the row is finished
-bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<passthrough_box(glm::vec3, glm::vec3)> & wall)
+bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool cancel, bool cancel_state, float floor, float top, float bottom, XrTime now, const std::function<passthrough_box(glm::vec3, glm::vec3, float, float)> & wall)
 {
 	constexpr float snap = 0.12; // metres to the first corner
 	constexpr XrTime long_press = 600'000'000;
@@ -188,6 +215,12 @@ bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool ca
 	const auto flat = [](glm::vec3 a, glm::vec3 b) {
 		return std::hypot(a.x - b.x, a.z - b.z);
 	};
+
+	// On stairs or another floor: the wall reaches from the lower of the two floors to the usual height over the upper one
+	float here = 0;
+	if (auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now))
+		here = room_guard::standing_on(head->first.y - floor);
+	const float low = t.floors.empty() ? here : std::min(t.floors.back(), here), high = t.floors.empty() ? here : std::max(t.floors.back(), here);
 
 	t.top = std::clamp(t.top + top, t.bottom + 0.05f, 4.f);
 	t.bottom = std::clamp(t.bottom + bottom, -1.f, t.top - 0.05f);
@@ -208,6 +241,7 @@ bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool ca
 			config.save();
 		}
 		t.points.pop_back();
+		t.floors.pop_back();
 		t.full = false;
 		t.cancel_since.reset();
 		buzz(true);
@@ -217,7 +251,7 @@ bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool ca
 	const bool closing = tip and t.points.size() > 2 and flat(*tip, t.points.front()) < snap;
 	const glm::vec3 corner = closing ? t.points.front() : tip.value_or(glm::vec3{0});
 	if (tip)
-		t.box = t.points.empty() ? passthrough_box::from_points(*tip, *tip, *tip, {.above = 0.01, .below = 0.01, .front = 0.01, .sides = 0.01}) : wall(t.points.back(), corner);
+		t.box = t.points.empty() ? passthrough_box::from_points(*tip, *tip, *tip, {.above = 0.01, .below = 0.01, .front = 0.01, .sides = 0.01}) : wall(t.points.back(), corner, floor + low + t.bottom, floor + high + t.top);
 	if (tip and ok and not t.cancel_since)
 	{
 		bool good = t.points.empty();
@@ -227,7 +261,10 @@ bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool ca
 			t.full = not good;
 		}
 		if (good)
+		{
 			t.points.push_back(corner);
+			t.floors.push_back(here);
+		}
 		buzz(good);
 		done = good and closing;
 	}
@@ -245,7 +282,7 @@ bool scenes::stream::gui_wall_row(std::optional<glm::vec3> tip, bool ok, bool ca
 		ImGui::TextUnformatted(_S("B: finish. Hold B: take the last corner back"));
 	if (t.full)
 		ImGui::TextUnformatted(fmt::format(_F("At most {} boundaries."), room_guard::max_boundaries).c_str());
-	ImGui::TextUnformatted(fmt::format(_F("Next wall: from {:.0f} to {:.0f} cm above the floor (left and right stick)"), t.bottom * 100, t.top * 100).c_str());
+	ImGui::TextUnformatted(fmt::format(_F("Next wall: from {:.0f} to {:.0f} cm above the floor (left and right stick)"), (low + t.bottom) * 100, (high + t.top) * 100).c_str());
 	return done;
 }
 
@@ -255,6 +292,7 @@ bool scenes::stream::save_boundary(const char * name, room_guard::boundary::shap
 	if (not config.guard.add(name, kind, box, config.boxes))
 		return false;
 	config.guard.options.boundaries = true;
+	config.guard.cutout_chosen = false;
 	config.save();
 	spdlog::info("Boundary saved: {}, {} of them", config.guard.current()->name, config.guard.boundaries.size());
 	if (plan)
@@ -344,19 +382,24 @@ void scenes::stream::gui_boundary_tool(XrTime predicted_display_time, float pred
 				back = a + side * 0.04f;
 			}
 			passthrough_box box = passthrough_box::from_points(a, b, *back, {.above = 0.02, .below = 0.02, .front = 0, .sides = 0});
-			if (t.kind == shape::wall)
+			if (t.kind == shape::box)
 			{
-				// The touched height does not matter
-				box.above = floor + t.top - box.origin.y;
-				box.below = box.origin.y - floor - t.bottom;
+				const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), predicted_display_time);
+				const float level = head ? room_guard::standing_on(head->first.y - floor) : 0;
+				// Something above the feet stands on the floor of the user, something below them on the recorded one
+				box.below = std::max(box.origin.y - floor - (box.origin.y - floor > level ? level : 0), 0.02f);
 			}
-			else if (t.kind == shape::box)
-				box.below = std::max(box.origin.y - floor, 0.02f);
 			return box;
 		};
 
 		if (t.kind == shape::wall)
-			closed = gui_wall_row(tip, ok, cancel, cancel_state, floor, stick(settings_adjust), stick(foveation_distance), predicted_display_time, [&](glm::vec3 a, glm::vec3 b) { return from(a, b, std::nullopt); });
+			closed = gui_wall_row(tip, ok, cancel, cancel_state, floor, stick(settings_adjust), stick(foveation_distance), predicted_display_time, [&](glm::vec3 a, glm::vec3 b, float bottom, float top) {
+				auto box = from(a, b, std::nullopt);
+				// The touched height does not matter
+				box.above = top - box.origin.y;
+				box.below = box.origin.y - bottom;
+				return box;
+			});
 		else if (t.points.size() < corners)
 		{
 			const std::string what[] = {

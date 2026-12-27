@@ -20,6 +20,7 @@
 #pragma once
 
 #include "room_guard.h"
+#include "room_objects.h"
 
 #include <functional>
 #include <optional>
@@ -69,12 +70,13 @@ struct settings_context
 // what the window of the room editor needs
 struct edit_context
 {
-	named_box * cutout = nullptr; // one of these two is selected, or nothing
-	room_guard::boundary * boundary = nullptr;
+	std::optional<room_objects::ref> selected;
 	bool place_known = false;
+	float floor = 0; // height of the recorded floor
 	bool can_undo = false;
 	bool * keep_corners = nullptr;
 	std::function<void(const std::string &)> remember; // before each change, with a name for the kind of change
+	std::function<void()> became; // it is of another kind now, room_objects::chosen() is what it became
 	std::function<void()> undo;
 	std::function<void()> remove;
 	std::function<void()> done;
@@ -88,11 +90,16 @@ struct guard_context
 	bool place_known = false; // the room was found
 	bool trusted = false; // and nothing suspicious has happened since
 	const room_guard::plan * plan = nullptr;
+	float floor = 0; // height of the recorded floor
+	std::optional<level_pose> user; // where the head is, for the map
 	bool loading = false;
 	std::vector<room_guard::boundary> * suggestions = nullptr;
 	size_t * suggestion = nullptr;
 	std::function<void()> confirm;
 	std::function<void()> find;
+	std::function<void()> add_scan; // record more of the room
+	int added = 0; // how many recordings were added to it
+	std::function<void()> undo_scan;
 	std::function<void()> edit;
 	std::function<void(room_guard::boundary::shape)> mark;
 	std::function<void()> move;
@@ -106,8 +113,7 @@ void settings_devices(const settings_context &);
 bool settings_tracking(const settings_context &);
 void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
-void settings_passthrough_box(const settings_context &);
-void settings_boundaries(const settings_context &, const guard_context &);
+void settings_room(const settings_context &, const guard_context &);
 void settings_room_editor(const settings_context &, const edit_context &);
 void settings_debug(const settings_context &);
 // What the room scan recorder on the PC is doing, empty if it is not running

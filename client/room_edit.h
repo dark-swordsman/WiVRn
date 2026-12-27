@@ -62,8 +62,8 @@ enum class handle
 enum class shape
 {
 	cutout, // moves in all directions
-	box, // stays at its height
-	wall, // stays at its height, has two ends
+	box, // changes its height only when it is clearly lifted
+	wall, // the same, has two ends
 	edge, // has two ends
 };
 
@@ -189,6 +189,27 @@ inline std::pair<handle, float> pick_handle(const passthrough_box & b, shape s, 
 	return res;
 }
 
+// The side of a wall or solid box whose edge the ray hits, without aiming at its dot: near the top, the bottom, or an end of a wall
+inline std::pair<handle, float> pick_edge(const passthrough_box & b, shape s, const ray & r)
+{
+	if (s != shape::wall and s != shape::box)
+		return {handle::none, 0};
+	const auto h = hit(b, r);
+	if (not h or h->second)
+		return {handle::none, 0};
+	const auto v = b.get_volume();
+	const glm::vec3 p = v.to_box * (r.at(h->first) - v.center);
+	// 5 cm, more in the distance, but most of the thing is there to move it
+	const auto near = [&](float half) { return std::min(std::max(0.05f, 0.03f * h->first), half * 0.3f); };
+	const float vertical = v.half.y - std::abs(p.y), sideways = v.half.x - std::abs(p.x);
+	const bool y = vertical < near(v.half.y), x = s == shape::wall and sideways < near(v.half.x);
+	if (y and (not x or vertical < sideways))
+		return {p.y > 0 ? handle::top : handle::bottom, h->first};
+	if (x)
+		return {p.x > 0 ? handle::right : handle::left, h->first};
+	return {handle::none, 0};
+}
+
 // Point of the line through p along d that is nearest to the ray. Nothing if they are almost parallel
 inline std::optional<float> along_line(glm::vec3 p, glm::vec3 d, const ray & r)
 {
@@ -198,6 +219,8 @@ inline std::optional<float> along_line(glm::vec3 p, glm::vec3 d, const ray & r)
 	const glm::vec3 w = p - r.from;
 	return (c * glm::dot(r.dir, w) - glm::dot(d, w)) / n;
 }
+
+constexpr float lift = 0.12; // metres up or down before a wall or solid box leaves its height
 
 // From grabbing something to letting it go. Always counted from the start, so nothing adds up
 struct drag
@@ -285,7 +308,8 @@ struct drag
 		}
 		glm::vec3 by = r.at(reach) - held;
 		if (s == shape::wall or s == shape::box)
-			by.y = 0;
+			// It stands on something: lift it clearly to change that. Then it follows without a jump
+			by.y = what != handle::body ? 0 : by.y > lift ? by.y - lift : by.y < -lift ? by.y + lift : 0;
 		if (what == handle::body)
 		{
 			// Turns around the place where it is held
@@ -299,6 +323,21 @@ struct drag
 		return between(b, left, right);
 	}
 };
+
+// Heights of the bottom and the top
+inline std::pair<float, float> heights(const passthrough_box & b)
+{
+	return {b.origin.y - b.below, b.origin.y + b.above};
+}
+// Moves the bottom or the top somewhere else. The other one stays, at least 2 cm away
+inline void set_bottom(passthrough_box & b, float y)
+{
+	b.below = std::max(b.origin.y - y, 0.02f - b.above);
+}
+inline void set_top(passthrough_box & b, float y)
+{
+	b.above = std::max(y - b.origin.y, 0.02f - b.below);
+}
 
 // Horizontal distance
 inline float apart(glm::vec3 a, glm::vec3 b)

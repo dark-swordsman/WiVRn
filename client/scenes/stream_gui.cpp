@@ -420,7 +420,15 @@ wivrn::gui::settings_context scenes::stream::make_settings_context()
 		                .distance = config.override_foveation_distance,
 		        }); },
 	        .enter_box_marking = [this](bool add) {
-		        const auto * b = application::get_config().boxes.current();
+		        auto & boxes = application::get_config().boxes;
+		        // A new layout has one that was never marked
+		        if (const auto it = std::ranges::find_if(boxes.boxes(), [](const named_box & b) { return not b.box.valid(); }); add and it != boxes.boxes().end())
+		        {
+			        it->name = _("Cutout");
+			        boxes.selected = it - boxes.boxes().begin();
+			        add = false;
+		        }
+		        const auto * b = boxes.current();
 		        marking = box_marking{.box = b and not add ? b->box : passthrough_box{}, .add = add or not b};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .start_scan_recording = [this](bool find) {
@@ -484,11 +492,8 @@ void scenes::stream::gui_settings(float)
 		case settings_page::theme:
 			wivrn::gui::settings_theme(ctx);
 			break;
-		case settings_page::passthrough_box:
-			wivrn::gui::settings_passthrough_box(ctx);
-			break;
-		case settings_page::boundaries:
-			wivrn::gui::settings_boundaries(ctx, guard_settings());
+		case settings_page::room:
+			wivrn::gui::settings_room(ctx, guard_settings());
 			break;
 		case settings_page::debug:
 			wivrn::gui::settings_debug(ctx);
@@ -667,8 +672,9 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 				if (auto * b = config.boxes.current(); b and not m.add)
 					config.boxes.set_box(*b, m.box);
 				else
-					config.boxes.add(config.boxes.boxes().empty() ? _("Piano") : _("Box"), m.box);
+					config.boxes.add(_("Cutout"), m.box);
 				config.box_enabled = true;
+				config.guard.cutout_chosen = true;
 				config.save();
 				spdlog::info("Passthrough box saved: origin ({}, {}, {}), yaw {}, size {}x{}", m.box.origin.x, m.box.origin.y, m.box.origin.z, m.box.yaw, m.box.width, m.box.depth);
 				// show the result straight away
@@ -1283,11 +1289,11 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			else if (scan)
 			{
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
-				ImGui::Text(scan->find ? "Finding your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
+				ImGui::Text(scan->find ? "Finding your room in %d" : scan->add ? "Adding to your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
 					ImGui::TextUnformatted("Look around until the controllers buzz");
 				else
-					ImGui::TextUnformatted("Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
+					ImGui::TextUnformatted(scan->add ? "Go to the new part, or closer to what needs more detail. Surfaces turn blue as they are measured.\nPress A when you are done" : "Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
 				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");
 				ImGui::PopFont();
 			}
@@ -1444,8 +1450,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			settings_item(ICON_FA_PALETTE, _cS("tab label", "Theme"), settings_page::theme);
 			if (system.passthrough_supported() != xr::passthrough_type::none)
 			{
-				settings_item(ICON_FA_CUBE, _("Boxes"), settings_page::passthrough_box);
-				settings_item(ICON_FA_TRIANGLE_EXCLAMATION, _("Room"), settings_page::boundaries);
+				settings_item(ICON_FA_CUBE, _("Room"), settings_page::room);
 				settings_item(ICON_FA_BUG, "Debug", settings_page::debug);
 			}
 
@@ -1493,6 +1498,10 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		}
 		else if (auto state = application::read_action_bool(recenter_left); state and state->second)
 			update_gui_position(xr::spaces::aim_left, predicted_display_period * 1e-9f);
+		else if (editor and not editor->on_window)
+		{
+			// The right grip takes hold of things in the room
+		}
 		else if (auto state = application::read_action_bool(recenter_right); state and state->second)
 			update_gui_position(xr::spaces::aim_right, predicted_display_period * 1e-9f);
 		else
