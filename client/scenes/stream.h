@@ -356,6 +356,7 @@ private:
 	};
 	std::optional<room_editor> editor;
 	bool back_to_editor = false; // when marking something new is finished
+	static int find_room_match();
 	void open_editor();
 	void adjust_room(XrTime now, float period, std::optional<std::pair<glm::vec3, glm::quat>> aim, std::optional<glm::vec3> tip);
 	std::vector<glm::vec3> room_corners() const;

@@ -93,6 +93,8 @@ public:
 	room_guard::set guard;
 	// look for the saved room when the stream starts, and suggest it when the coordinates moved
 	bool find_room_auto = true;
+	// "Find my room" ends by itself when the room lines up this well, in mm
+	uint32_t find_room_match = 10;
 	// frames per second used for the scan
 	uint32_t scan_rate = 10;
 	// the pictures are shrunk this many times per side

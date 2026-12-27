@@ -368,6 +368,7 @@ const std::vector<config_field> & configuration::config_fields()
 	                .load = [](simdjson::dom::element root, configuration & c) { c.guard.load(root); },
 	        },
 	        scalar("find_room_auto", &configuration::find_room_auto),
+	        scalar("find_room_match", &configuration::find_room_match),
 	        scalar("scan_rate", &configuration::scan_rate),
 	        scalar("scan_size", &configuration::scan_size),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),

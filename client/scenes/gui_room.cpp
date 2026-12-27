@@ -602,6 +602,16 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 		slider("##guard_outline_range", _("Range of the outline"), "", &room_guard::settings::outline_range, 10, 10, 100, "%d x 10 cm");
 	}
 	toggle("##box_find_auto", _("Find my room automatically"), _("Looks for the saved room once when the first stream starts, and tells you when it may have moved later on."), config.find_room_auto, standard.find_room_auto);
+	list.push_back({
+	        .id = "##find_match",
+	        .label = _("Find my room ends at"),
+	        .description = _("Smaller needs a longer look around, and is not always reached: then it takes the best after a minute. A takes it earlier. The search at the start always ends early."),
+	        .ui = ui_kind::segmented,
+	        .get_int = [&config] { return config.find_room_match > 10 ? 0 : config.find_room_match > 5 ? 1 : 2; },
+	        .set_int = [&config](int v) { config.find_room_match = std::array{20, 10, 5}[std::clamp(v, 0, 2)]; config.save(); },
+	        .options = [] { return std::vector<std::string>{"2 cm", "1 cm", "0.5 cm"}; },
+	        .default_int = 1,
+	});
 	ui::page_header(_("When they show"), "");
 	render_settings(ctx, "##room_all", list);
 	list.clear();

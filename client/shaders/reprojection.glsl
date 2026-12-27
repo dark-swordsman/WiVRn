@@ -137,11 +137,13 @@ vec4 scan_strip()
 	float match_ = box_d0.w - 1.0;
 	if (match_ >= 0.0 && y > 0.05 && y < 0.09 && abs(inPosition.x) < 0.53)
 	{
-		const float good = 0.66; // 5 cm, see passthrough_box::match_shown
+		float good = box_d0.x; // good enough to use
 		float x = inPosition.x + 0.5;
 		if (abs(x - good) < 0.004)
 			return vec4(1.0);
-		vec3 colour = vec3(clamp(2.0 - 2.0 * match_, 0.0, 1.0), clamp(2.0 * match_, 0.0, 1.0) * 0.8, 0.0);
+		// Greenish at the mark, wherever it is: from there on it is good enough
+		float hue = match_ < good ? 0.66 * match_ / good : 0.66 + 0.34 * (match_ - good) / (1.0 - good);
+		vec3 colour = vec3(clamp(2.0 - 2.0 * hue, 0.0, 1.0), clamp(2.0 * hue, 0.0, 1.0) * 0.8, 0.0);
 		return vec4(x >= 0.0 && x < max(match_, 0.03) ? colour : vec3(0.08), 1.0);
 	}
 	if (y > 0.05 || abs(inPosition.x) > 0.53)

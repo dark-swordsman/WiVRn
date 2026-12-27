@@ -1280,7 +1280,7 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 				ImGui::PushFont(nullptr, constants::gui::font_size_large);
 				ImGui::Text(scan->find ? "Finding your room in %d" : scan->add ? "Adding to your room in %d" : "Recording in %d", int((scan->begin - predicted_display_time) / 1'000'000'000) + 1);
 				if (scan->find)
-					ImGui::TextUnformatted("Look around slowly, in all directions. The bar at the bottom grows from red to green.\nFrom the white mark on (about 5 cm, the controllers buzz) A takes it.\nIt ends by itself when it can't get much better");
+					ImGui::TextUnformatted(fmt::format("Look around slowly, in all directions. The bar at the bottom grows from red to green.\nFrom the white mark on (about 5 cm, the controllers buzz) A takes it.\nIt ends by itself at {:g} cm, or after a minute", find_room_match() / 10.).c_str());
 				else
 					ImGui::TextUnformatted(scan->add ? "Go to the new part, or closer to what needs more detail. Surfaces turn blue as they are measured.\nPress A when you are done" : "Surfaces turn blue as they are measured, brighter is better.\nPress A when the whole room is done");
 				ImGui::TextUnformatted(scan->automatic ? "Press B to skip" : "Press B to cancel");

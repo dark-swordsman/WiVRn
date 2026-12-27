@@ -1486,6 +1486,12 @@ void scenes::stream::check_saved_room()
 	}
 }
 
+// Where "Find my room" ends by itself, in mm
+int scenes::stream::find_room_match()
+{
+	return std::clamp<int>(application::get_config().find_room_match, 5, 20);
+}
+
 // "<number> <mm>": how far off the room may be by now, while the PC is looking and with its answer. 0: not known, -1: not recognised yet
 static int room_match(int64_t wanted)
 {
@@ -1619,7 +1625,7 @@ bool scenes::stream::update_scan(XrTime now)
 		pending_room = scan->find ? (scan->begin + offset) / 1'000'000 : 0;
 		pending_stage = stage_changes;
 		// Times are on the boot clock, like the frame times of the screen recording
-		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? "find meter" : scan->add ? "add" : "scan");
+		spdlog::info("scanrec start {} {} {} {} {} {}", seconds, scan->begin + offset, scan->end + offset, scan->find ? 10 : config.scan_rate, scan->find ? 8 : config.scan_size, scan->find ? fmt::format("find meter {}", find_room_match()) : scan->add ? "add" : "scan");
 	}
 
 	const bool cancel_state = application::read_action_bool(foveation_cancel).value_or(std::pair{0, false}).second;
@@ -1800,7 +1806,7 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		{
 			pose[i] = views[i].pose;
 			fov[i] = views[i].fov;
-			res[i].first = ::passthrough_box::scan_uniform(scan->frame, scan->find and scan->match ? ::passthrough_box::match_shown(scan->match) : -1);
+			res[i].first = ::passthrough_box::scan_uniform(scan->frame, scan->find and scan->match ? ::passthrough_box::match_shown(scan->match, find_room_match()) : -1, ::passthrough_box::match_shown(::passthrough_box::good_match, find_room_match()));
 		}
 		return res;
 	}

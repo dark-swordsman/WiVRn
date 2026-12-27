@@ -188,14 +188,15 @@ def find_meter():
         check(np.ptp([o[0] for o in out]) < .04, f'{name}: above and below, in both eyes'); return np.mean(out, 0)
     def tell(mm): h.tell('debug.roomscan.match', f'{ident} {mm}'); time.sleep(.5); h.frames(5)
     def start(): m = h.mark(); h.click('Find'); q = h.wait(r'scanrec start \d+ (\d+)', m); recording(h, m); return m, int(q[1])//1000000
-    h = ready(BOX); m, q = start_scan(h, 'Find'); check('find meter' in h.wait('scanrec start .*', m)[0], 'the PC knows that there is a meter'); ident = int(q[2])//1000000; recording(h, m)
+    h = ready(BOX); m, q = start_scan(h, 'Find'); check('find meter 10' in h.wait('scanrec start .*', m)[0], 'the PC knows that there is a meter, and to look until 1 cm'); ident = int(q[2])//1000000; recording(h, m)
     check(bar('nothing-heard')[0] == 0, 'no bar for a PC that sends nothing'); h.tell('debug.roomscan.match', f'{ident-1} 20'); time.sleep(.5); h.frames(5); check(bar('old')[0] == 0, 'an old number does not count')
     tell(-1); a = bar('not-recognised'); check(a[0] < .08 and a[1] > a[2]+80, f'not recognised: short and red {a.round(2)}'); tell(150); b = bar('15cm'); check(a[0]+.1 < b[0] < .4 and b[1] > b[2]+50, f'15 cm: longer, still red {b.round(2)}')
     h.press('right', 'a'); time.sleep(.5); check(not h.seen('scanrec stop', m), '15 cm is not taken'); check(strip(h.picture()) is not None, 'and it keeps looking')
-    tell(40); h.wait('good enough', m); c = bar('4cm'); check(.66 < c[0] < .85 and c[2] > c[1]+30, f'4 cm: past the mark, green {c.round(2)}'); tell(20); d = bar('2cm'); check(d[0] > .95 and d[2] > d[1]+100, f'2 cm: full and green {d.round(2)}'); check(len(h.seen('good enough', m)) == 1, 'the buzz comes once')
+    tell(40); h.wait('good enough', m); c = bar('4cm'); check(.53 < c[0] < .7 and c[2] > c[1]+10, f'4 cm: past the mark, greenish {c.round(2)}'); tell(20); d = bar('2cm'); check(.75 < d[0] < .85 and d[2] > d[1]+50, f'2 cm: green, not full {d.round(2)}'); tell(10); d = bar('1cm'); check(d[0] > .95 and d[2] > d[1]+100, f'1 cm: full {d.round(2)}'); check(len(h.seen('good enough', m)) == 1, 'the buzz comes once')
     h.press('right', 'a'); h.wait(r'scanrec stop \d+', m); time.sleep(.5); check(strip(h.picture()) is not None, 'pictures go on until the answer'); h.tell('debug.roomscan.box', f'{ident} 0.3 0.8 -1.1 -0.4 1.31 0.32'); h.wait('Room found', m); h.wait('to hidden', m); near(saved_box(h)['x'], .3, 1e-4, 'taken')
     page(h, 'Debug'); m, ident = start(); tell(120); h.tell('debug.roomscan.box', f'{ident} 0.4 0.8 -1.1 -0.4 1.31 0.32'); h.wait('Room found', m); h.wait('to hidden', m); time.sleep(.5); save(h, 'far-off'); m = h.mark(); h.menu(); h.wait('to settings', m); h.show('Find my room', (900, 600)); check(True, 'too far off: the menu opens where it can be found again')
     h.menu(); page(h, 'Debug'); m, ident = start(); tell(30); h.press('right', 'a'); h.wait('scanrec stop', m); h.wait('to hidden', m, timeout=20); save(h, 'no-answer'); check(not h.seen('Room found', m) and len(h.seen('scanrec stop', m)) == 1, 'no answer: it ends, and says so')
+    for name, mm in (('2 cm', 20), ('0.5 cm', 5)): h.status(); page(h, 'Room'); h.show('##find_match', (900, 600)); segment(h, '##find_match', {20: 0, 5: 2}[mm], 3); time.sleep(.3); save(h, f'set-{mm}'); check(h.config()['find_room_match'] == mm, f'{name} is saved'); h.menu(); page(h, 'Debug'); m = h.mark(); h.click('Find'); h.wait(f'scanrec start .* find meter {mm}$', m); h.press('right', 'b'); h.wait('to settings', m); h.menu()
 
 @test
 def adjust_room():
