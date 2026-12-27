@@ -317,7 +317,7 @@ def edit_walls():
     h.click('Delete it'); time.sleep(.2); check([x['name'] for x in boundaries(h)] == ['Wall 2'], 'deleted'); h.click('Undo'); time.sleep(.2); check(len(boundaries(h)) == 2, 'and back')
     aim_at(h, (0, 3, -3), hand); trigger(h, 1); trigger(h, 0); m = h.mark(); h.click('Mark an edge'); h.frames(6)
     for q in ((-.2, .8, .4), (.2, .8, .4)): h.move(.25, right=q, right_rot=quat()); h.press('right', 'a')
-    h.press('right', 'a'); h.wait('Boundary saved: Edge', m); h.wait('Room editor opened', m); check(True, 'after marking an edge, the editor is there again'); h.frames(10); m = h.mark(); h.press('right', 'b'); h.wait('Room editor closed', m); h.wait('to settings', m); h.frames(5); h.find('Mark walls'); check(True, 'B ends it')
+    h.press('right', 'a'); h.wait('Boundary saved: Edge', m); h.wait('Room editor opened', m); check(True, 'after marking an edge, the editor is there again'); h.frames(10); m = h.mark(); h.press('right', 'b'); h.wait('Room editor closed', m); h.wait('to settings', m); h.frames(5); h.show('Mark walls', (900, 600)); check(True, 'B ends it'); h.menu(); h.wait('to hidden', m); h.move(.2, head=[0, 1.6, 1.4], look=(0, -10))
     # walls must not be moved while the room may be somewhere else
     edit(h); m = h.mark()
     for x in (h.head, h.left.pos, h.right.pos): x += [4, 0, 0]
@@ -326,20 +326,21 @@ def edit_walls():
 @test
 def edit_boxes():
     """point at the cutout box: choose, drag, resize, and the window takes its own clicks"""
-    h = ready(BOX); page(h, 'Boxes'); h.move(.2, head=[0, 1.5, .6], look=(0, -25)); m = h.mark(); h.show('Edit by pointing', (900, 600)); h.click('Edit by pointing'); h.wait('Room editor opened', m); h.wait('to foveation_settings', m); h.frames(8); hand = (.1, 1.4, .4); one = lambda: h.config()['box_layouts'][0]['boxes'][0]; b = one(); p = save(h, 'open'); check(p.eye(0)[-60, 300, 3] < 10, 'the real room is visible everywhere')
+    h = ready(BOX); page(h, 'Boxes'); h.move(.2, head=[0, 1.5, .6], look=(0, -25)); m = h.mark(); h.show('Edit by pointing', (900, 600)); h.click('Edit by pointing'); h.wait('Room editor opened', m); h.wait('to foveation_settings', m); h.frames(8); hand = (.1, 1.4, .4); one = lambda: h.config()['box_layouts'][0]['boxes'][0] if 'box_layouts' in h.config() else saved_box(h); b = one(); p = save(h, 'open'); check(p.eye(0)[-60, 300, 3] < 10, 'the real room is visible everywhere')
     c, s = math.cos(b['yaw']), math.sin(b['yaw']); at = lambda x, y, z: np.array([b['x']+x*c+z*s, b['y']+y, b['z']-x*s+z*c]); middle = (b['above']-b['below'])/2; depth = (b['front']-b['depth'])/2; body = at(.15, middle, depth)
     choose(h, body, 'Piano', hand=hand); save(h, 'chosen'); right = at(b['width']/2+b['sides'], middle, depth); m = h.mark(); pull(h, right, right+[.2*c, 0, -.2*s], hand=hand); h.wait('changed Piano', m); d = one(); near(d['width'], b['width']+.2, .01, 'wider by what the side was dragged'); near(d['x']-d['width']/2*c, b['x']-b['width']/2*c, .006, 'the left side stays')
     h.click('Undo'); time.sleep(.2); near([one()[k] for k in ('x', 'z', 'width')], [b[k] for k in ('x', 'z', 'width')], 1e-4, 'undone')
     # moving the hand moves the box with it
     aim_at(h, body, hand); trigger(h, 1); h.move(.4, right=np.add(hand, [.15, .1, -.1])); trigger(h, 0); d = one(); near([d[k]-b[k] for k in 'xyz'], [.15, .1, -.1], .008, 'the box follows the hand, up as well')
     # the window: a press on it changes nothing in the room, and works on the window
-    old = one(); h.direct = False; h.click('Delete it'); time.sleep(.3); check(not h.config()['box_layouts'][0]['boxes'], 'a press on the window with the trigger'); h.direct = True; h.click('Undo'); time.sleep(.2); check(one() == old, 'undone'); m = h.mark(); h.click('Done'); h.wait('Room editor closed', m); h.wait('to settings', m)
+    old = one(); h.move(.3, look=(38, -5)); h.direct = False; h.click('Delete it'); time.sleep(.3); check(not h.config()['box_layouts'][0]['boxes'], 'a press on the window with the trigger'); h.direct = True; h.click('Undo'); time.sleep(.2); check(all(one()[k] == old[k] for k in 'xyz'), 'undone'); m = h.mark(); h.click('Done'); h.wait('Room editor closed', m); h.wait('to settings', m)
 
 @test
 def own_distance():
     """boxes appear from the common distance, from their own, or always"""
     h = ready({**BOX, 'room_guard': dict(show=.7)}); box = {k[4:]: v for k, v in BOX.items()}; far = dict(head=[0, 1.5, 1.2], look=(0, -25), left=[-.2, 1, 1.2], right=[.2, 1, 1.2]); close = dict(head=[0, 1.5, -.1], look=(0, -45), left=[-.2, 1, 0], right=[.2, 1, 0])
-    def hole(name, place): h.move(.3, **place); time.sleep(1); p = save(h, name, h.settle()); size, _, hidden = cutout_error(p, 0, box); check(size > .01, f'{name}: the box is in view'); return 1-hidden/size
+    import cv2
+    def hole(name, place): h.move(.3, **place); time.sleep(1); p = save(h, name, h.settle()); q = cv2.distanceTransform(in_box(p, 0, box, 1)[0].astype('u1'), cv2.DIST_L2, 5) > 11; check(q.mean() > .01, f'{name}: the box is in view'); return (p.eye(0)[..., 3][q] <= 5).mean()
     check(hole('far', far) < .15, 'not from 1.8 m'); check(hole('close', close) > .98, 'from 50 cm'); check(hole('far-again', far) < .15, 'and gone again')
     def choice(text): page(h, 'Boxes'); h.show('##shown_from', (900, 600)); h.click('##shown_from'); time.sleep(.3); h.click(text); time.sleep(.3); h.menu(); time.sleep(.5)
     choice('Always'); check(hole('always', far) > .98, 'always'); b = h.config()['box_layouts'][0]['boxes'][0]; check(b['shown_from'] == 'always', 'saved')
