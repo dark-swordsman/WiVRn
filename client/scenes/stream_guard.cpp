@@ -139,7 +139,7 @@ bool scenes::stream::update_guard(XrTime now)
 		guard_shown = p->room;
 	}
 	static const std::vector<room_guard::boundary> none;
-	return guard->prepare(set, room, who, everything, page and plan ? plan->suggestions : none, guard_suggestion);
+	return guard->prepare(set, room, who, everything, page and plan and set.options.suggestions ? plan->suggestions : none, guard_suggestion);
 }
 
 void scenes::stream::draw_guard(uint32_t view, const std::array<XrPosef, view_count> & pose, const std::array<XrFovf, view_count> & fov, const std::array<XrPosef, view_count> & eyes)

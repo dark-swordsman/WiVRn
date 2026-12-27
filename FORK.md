@@ -87,7 +87,7 @@ Settings file (`client.json`): `box_enabled` (all boxes on or off), `box_layout`
 - **Boundaries:** walls, boxes and edges placed by the user, or suggested by the PC and accepted one by one. They are kept in the coordinates of the saved room, so they follow every find. When a new recording is saved as the room, they move along if the old room was found in the same run of the app; otherwise they stay with the old room and are not shown.
 - **Outline:** faint lines on the floor.
 
-Settings (`room_guard` in `client.json`, defaults): `dots`, `boundaries`, `outline` (false), `show` 0.7 and `full` 0.3 (metres: starts to show, full strength), `above` 0.3 (metres: how far up a hand or the head reaches), `dots_strength` 0.8, `boundaries_strength` 0.8, `outline_strength` 0.25, `outline_range` 3. Boundaries: `room_boundaries`, at most 48. The fixed values (5 cm of slack, fading times, jumps) are in `room_guard.h` and `.cpp`.
+Settings (`room_guard` in `client.json`, defaults): `dots`, `boundaries`, `outline` (false), `suggestions` (true: show the ones from the PC on the page "Room"), `show` 0.7 and `full` 0.3 (metres: starts to show, full strength), `above` 0.3 (metres: how far up a hand or the head reaches), `dots_strength` 0.8, `boundaries_strength` 0.8, `outline_strength` 0.25, `outline_range` 3. Boundaries: `room_boundaries`, at most 48. The fixed values (5 cm of slack, fading times, jumps) are in `room_guard.h` and `.cpp`.
 
 **Marking walls:** touch one corner after another with the controller and press A; each press after the first makes a wall from the last corner. A press within 12 cm of the first corner closes the room and finishes. B finishes, holding B takes the last corner back, the sticks set the top and bottom of the next walls.
 

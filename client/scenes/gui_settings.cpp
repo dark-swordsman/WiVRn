@@ -1201,7 +1201,8 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 			res.push_back(x.name);
 		return res;
 	};
-	if (shown and room.suggestions and not room.suggestions->empty())
+	toggle("##guard_suggestions", _("Suggested walls"), _("Shows walls and furniture that were found in your room scan, to add them with one press."), &room_guard::settings::suggestions);
+	if (o.suggestions and shown and room.suggestions and not room.suggestions->empty())
 	{
 		auto & s = *room.suggestions;
 		size_t & chosen = *room.suggestion;

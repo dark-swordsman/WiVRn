@@ -350,7 +350,11 @@ def own_distance():
 def guard_suggestions():
     """suggestions from the scan are only shown on the page, and saved only when accepted; nothing happens while all is off"""
     h, g = with_guard(); time.sleep(1); stand(h, -1, 0); check(g.sent == 0 and not h.seen('scanguard'), 'all off: the PC is not asked for anything'); a = save(h, 'off'); check(a.rgba[..., 3].min() == 255, 'and the picture is the one of the game')
-    stand(h, 0, 1); page(h, 'Room'); h.wait('Floor plan of made-up'); check(not boundaries(h), 'nothing is added by itself'); h.show('Add it', (900, 600)); save(h, 'suggestion'); h.click('Add it'); time.sleep(.3); b, = boundaries(h); near([b[k] for k in ('x', 'z', 'yaw', 'width', 'depth', 'above')], [g.table[k] for k in ('x', 'z', 'yaw', 'width', 'depth', 'height')], .001, 'added after a press'); check(h.config()['room_guard']['boundaries'], 'and boundaries are switched on'); save(h, 'added')
+    stand(h, 0, 1); page(h, 'Room'); h.wait('Floor plan of made-up'); check(not boundaries(h), 'nothing is added by itself')
+    blue = lambda name: (lambda a: int(((a[..., 2] > a[..., 0]+60) & (a[..., 2] > 120)).sum()))(save(h, name).eye(0).astype(int)); on = blue('suggestions-on'); h.show('##guard_suggestions', (900, 600)); h.click('##guard_suggestions'); time.sleep(.5); off = blue('suggestions-off'); check(h.config()['room_guard']['suggestions'] is False, 'they can be switched off')
+    try: h.find('Add it', .5); check(False, 'then none is offered')
+    except AssertionError as e: check('no "Add it"' in str(e), 'then none is offered')
+    check(off < on/2, f'and none is drawn in the room (blue pixels: {on}, then {off})'); h.click('##guard_suggestions'); time.sleep(.5); check(h.config()['room_guard']['suggestions'], 'and on again'); h.show('Add it', (900, 600)); save(h, 'suggestion'); h.click('Add it'); time.sleep(.3); b, = boundaries(h); near([b[k] for k in ('x', 'z', 'yaw', 'width', 'depth', 'above')], [g.table[k] for k in ('x', 'z', 'yaw', 'width', 'depth', 'height')], .001, 'added after a press'); check(h.config()['room_guard']['boundaries'], 'and boundaries are switched on'); save(h, 'added')
     try: h.find('Add it', .5); check(False, 'it is no longer suggested')
     except AssertionError as e: check('no "Add it"' in str(e), 'it is no longer suggested')
 

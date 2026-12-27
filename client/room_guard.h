@@ -46,6 +46,7 @@ struct settings
 	bool dots = false;
 	bool boundaries = false;
 	bool outline = false;
+	bool suggestions = true; // show the ones from the scan on the settings page
 
 	// Horizontal distances in metres: from here on it starts to show, and here it has its full strength
 	float show = 0.7;

@@ -38,6 +38,7 @@ constexpr std::pair<const char *, bool settings::*> switches[] = {
         {"dots", &settings::dots},
         {"boundaries", &settings::boundaries},
         {"outline", &settings::outline},
+        {"suggestions", &settings::suggestions},
 };
 
 struct number_field

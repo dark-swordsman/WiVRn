@@ -90,7 +90,7 @@ static void fading()
 {
 	auto room = known();
 	set s;
-	CHECK(not s.options.dots and not s.options.boundaries and not s.options.outline); // off until chosen
+	CHECK(not s.options.dots and not s.options.boundaries and not s.options.outline and s.options.suggestions); // off until chosen
 	CHECK(s.add("Wall", boundary::shape::wall, box_at({0, 0, -1}, 2, 0.06, 2), room));
 	auto & b = s.boundaries[0];
 	const auto stand = [&](float z, int frames = 60, bool everything = false) { for (int i = 0; i < frames; ++i) s.update({{glm::vec3{0, 1.6, z}}}, room, 0.0139f, everything); return b.light; };
@@ -207,7 +207,7 @@ static void settings_file()
 {
 	auto room = known();
 	set s;
-	s.options = {.dots = true, .outline = true, .show = 1.2, .outline_range = 5};
+	s.options = {.dots = true, .outline = true, .suggestions = false, .show = 1.2, .outline_range = 5};
 	s.add("A \"name\"", boundary::shape::edge, box_at({1, 0.7, -2}, 1.5, 0.04, 0.02, 0.02, 1), room);
 	s.boundaries[0].enabled = false;
 	s.boundaries[0].from = {shown_from::kind::own, 1.7};
@@ -216,7 +216,7 @@ static void settings_file()
 	s.save(json);
 	json << "}";
 	const auto t = loaded(json.str());
-	CHECK(t.options.dots and not t.options.boundaries and t.options.outline and near(t.options.show, 1.2) and near(t.options.outline_range, 5));
+	CHECK(t.options.dots and not t.options.boundaries and t.options.outline and not t.options.suggestions and near(t.options.show, 1.2) and near(t.options.outline_range, 5));
 	CHECK(t.boundaries.size() == 1);
 	const auto & b = t.boundaries.at(0);
 	CHECK(b.name == "A \"name\"" and b.room == "r" and b.kind == boundary::shape::edge and not b.enabled and near(b.box.width, 1.5) and near(b.box.yaw, 1) and near(b.box.origin.z, -2) and b.box.front == 0);
