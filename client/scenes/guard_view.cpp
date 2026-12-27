@@ -183,7 +183,7 @@ void guard_view::set_plan(const room_guard::plan & plan)
 	loaded = plan.room;
 }
 
-bool guard_view::prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion)
+bool guard_view::prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion, const std::vector<room_guard::mark> * only)
 {
 	const auto & o = set.options;
 	this->who = who;
@@ -209,18 +209,28 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 		else
 			moving_draws.push_back({first, uint32_t(marks.size()) - first, fade});
 	};
-	for (size_t i = 0; i < set.boundaries.size(); ++i)
+	if (only)
+	{
+		marks = *only;
+		if (marks.size() > max_moving)
+			marks.resize(max_moving);
+		if (not marks.empty())
+			moving_draws.push_back({0, uint32_t(marks.size()), {0, 0, 1, 0}});
+	}
+	for (size_t i = 0; i < set.boundaries.size() and not only; ++i)
 	{
 		const auto & b = set.boundaries[i];
 		if (b.light <= 0 or not set.here(b, room))
 			continue;
 		if (show_all)
 			add(b.box, i == set.selected ? room_guard::colour(0.1, 1, 0.25) : room_guard::colour(1, 0.45, 0), {0, 0, b.enabled ? 0.8f : 0.3f, 0});
+		else if (const float show = b.from.distance(o.show); std::isinf(show))
+			add(b.box, room_guard::colour(1, 0.3, 0), {0, 0, b.light * o.boundaries_strength, 0});
 		else
 			// The part around the user. How strong it is was decided for the boundary as a whole
-			add(b.box, room_guard::colour(1, 0.3, 0), {o.show + 0.8f, o.show + 0.1f, b.light * o.boundaries_strength, 1000});
+			add(b.box, room_guard::colour(1, 0.3, 0), {show + 0.8f, show + 0.1f, b.light * o.boundaries_strength, 1000});
 	}
-	if (show_all)
+	if (show_all and not only)
 		for (size_t i = 0; i < suggestions.size(); ++i)
 			if (suggestions[i].room == room.room)
 				add(suggestions[i].box, i == selected_suggestion ? room_guard::colour(0.3, 0.8, 1) : room_guard::colour(0.15, 0.3, 0.9), {0, 0, i == selected_suggestion ? 0.9f : 0.25f, 0});

@@ -398,10 +398,10 @@ static void send_settings_changed_packet(xr::session & session, wivrn_session * 
 	        });
 }
 
-void scenes::stream::gui_settings(float)
+wivrn::gui::settings_context scenes::stream::make_settings_context()
 {
 	// same pages as the lobby, with in_game enabling the in-stream controls
-	wivrn::gui::settings_context ctx{
+	return {
 	        .config = application::get_config(),
 	        .default_config = application::get_default_config(),
 	        .instance = instance,
@@ -449,7 +449,13 @@ void scenes::stream::gui_settings(float)
 		        pending_save = time(nullptr);
 		        pending_stage = stage_changes;
 		        spdlog::info("scanroom save {}", pending_save); },
+	        .edit_room = [this] { open_editor(); },
 	};
+}
+
+void scenes::stream::gui_settings(float)
+{
+	const auto ctx = make_settings_context();
 
 	switch (current_settings_page)
 	{
@@ -666,7 +672,7 @@ void scenes::stream::gui_box_marking(XrTime predicted_display_time, float predic
 				config.save();
 				spdlog::info("Passthrough box saved: origin ({}, {}, {}), yaw {}, size {}x{}", m.box.origin.x, m.box.origin.y, m.box.origin.z, m.box.yaw, m.box.width, m.box.depth);
 				// show the result straight away
-				next_gui_status = stream_tab::hidden;
+				next_gui_status = back_to_editor ? stream_tab::settings : stream_tab::hidden;
 			}
 			break;
 		}
@@ -990,6 +996,19 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			cancel_scan();
 			stored_gui_status = stream_tab::settings;
 		}
+		if (editor and gui_status != stream_tab::foveation_settings)
+		{
+			close_editor();
+			stored_gui_status = stream_tab::settings;
+		}
+		// Something new was marked from the editor, or not after all: go on there. Closing the menu closes everything
+		if (std::exchange(back_to_editor, false))
+		{
+			if (gui_status == stream_tab::settings)
+				open_editor();
+			else if (gui_status == stream_tab::foveation_settings)
+				back_to_editor = true;
+		}
 		gui_status_last_change = predicted_display_time;
 
 		// Override session state if the GUI is interactable
@@ -1011,8 +1030,10 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 
 	switch (gui_status)
 	{
-		case stream_tab::hidden:
 		case stream_tab::foveation_settings:
+			interactable = editor.has_value();
+			break;
+		case stream_tab::hidden:
 		case stream_tab::overlay_only:
 		case stream_tab::compact:
 			interactable = false;
@@ -1023,7 +1044,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		case stream_tab::application_launcher:
 			break;
 	}
-	imgui_ctx->set_controllers_enabled(interactable and not recentering_context);
+	const bool for_window = not editor or update_editor(predicted_display_time, predicted_display_period * 1.e-9f);
+	imgui_ctx->set_controllers_enabled(interactable and for_window and not recentering_context);
 	if (interactable)
 	{
 		if (system.hand_tracking_supported())
@@ -1071,6 +1093,12 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		switch (gui_status)
 		{
 			case stream_tab::foveation_settings: {
+				if (editor)
+				{
+					imgui_ctx->layers()[0].orientation = world_gui_orientation;
+					imgui_ctx->layers()[0].position = world_gui_position;
+					break;
+				}
 				if (marking or scan or tool or guard_tool)
 				{
 					// Above the line of sight, to leave the view of the piano clear
@@ -1149,7 +1177,9 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 		case stream_tab::hidden:
 		case stream_tab::foveation_settings:
 			ImGui::SetNextWindowPos(viewport_size / 2, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-			always_auto_resize = true;
+			if (editor)
+				ImGui::SetNextWindowSize({constants::stream::editor_width, constants::stream::editor_height});
+			always_auto_resize = not editor;
 			break;
 
 		case stream_tab::compact:
@@ -1263,6 +1293,8 @@ void scenes::stream::draw_gui(XrTime predicted_display_time, XrDuration predicte
 			}
 			else if (tool)
 				gui_room_tool(predicted_display_time, predicted_display_period * 1.e-9f);
+			else if (editor)
+				gui_room_editor();
 			else if (guard_tool)
 				gui_boundary_tool(predicted_display_time, predicted_display_period * 1.e-9f);
 			else if (marking)

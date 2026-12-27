@@ -68,6 +68,24 @@ bool finite(passthrough_box b)
 }
 } // namespace
 
+constexpr const char * kinds[] = {"standard", "own", "always"};
+
+void shown_from::save(std::ostream & json) const
+{
+	json << ",\"shown_from\":\"" << kinds[int(how)] << "\"";
+	if (std::isfinite(own))
+		json << ",\"distance\":" << own;
+}
+
+void shown_from::load(const simdjson::dom::element & e)
+{
+	const std::string s = text(e["shown_from"], "");
+	for (int i = 0; i < 3; ++i)
+		if (s == kinds[i])
+			how = kind(i);
+	own = std::clamp(number(e["distance"], own), min, max);
+}
+
 // inf and nan are not valid json: a box with those is not written, or the whole settings file could not be read again
 void box_set::save(std::ostream & json) const
 {
@@ -87,6 +105,7 @@ void box_set::save(std::ostream & json) const
 				json << ",\"" << key << "\":" << (b.*member ? "true" : "false");
 			for (const auto & [key, member]: numbers)
 				json << ",\"" << key << "\":" << member(box);
+			b.from.save(json);
 			json << "}";
 		}
 		json << "]}";
@@ -118,6 +137,7 @@ void box_set::load(const simdjson::dom::element & root)
 					b.*member = v;
 			for (const auto & [key, member]: numbers)
 				member(b.box) = number(e[key], member(b.box));
+			b.from.load(e);
 			if (b.box.valid() and finite(b.box) and out.boxes.size() < max_boxes)
 				out.boxes.push_back(b);
 		}

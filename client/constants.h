@@ -116,6 +116,9 @@ constexpr int zindex_recenter_tip = 3;
 
 namespace constants::stream
 {
+// Window of the room editor, in pixels of the menu
+constexpr float editor_width = 1000;
+constexpr float editor_height = 960;
 constexpr float fade_delay = 3;
 constexpr float fade_duration = 0.25;
 

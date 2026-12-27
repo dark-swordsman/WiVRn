@@ -118,7 +118,7 @@ struct passthrough_box
 	// Ray direction for normalised device coordinates (x, y): dx * x + dy * y + d0
 	struct uniform
 	{
-		glm::vec4 dx{0}; // w: mode
+		glm::vec4 dx{0}; // w: mode, plus how much of the box is faded out (0 to 0.99)
 		glm::vec4 dy{0}; // w of these three: half size of the box in metres
 		glm::vec4 d0{0};
 		glm::vec4 eye{0};
@@ -197,7 +197,7 @@ struct passthrough_box
 	// image_orientation: orientation of the streamed image
 	// eye_position: position of the eye at display time
 	// tan_*: field of view of the streamed image, angles have the OpenXR sign convention
-	uniform get_uniform(mode m, glm::quat image_orientation, glm::vec3 eye_position, float tan_left, float tan_right, float tan_up, float tan_down) const
+	uniform get_uniform(mode m, glm::quat image_orientation, glm::vec3 eye_position, float tan_left, float tan_right, float tan_up, float tan_down, float strength = 1) const
 	{
 		if (m == mode::off)
 			return {};
@@ -211,7 +211,7 @@ struct passthrough_box
 		const glm::vec3 eye = v.to_box * (eye_position - v.center) / v.half;
 
 		return {
-		        .dx = {dx, float(m)},
+		        .dx = {dx, float(m) + std::clamp(1 - strength, 0.f, 0.99f)},
 		        .dy = {dy, v.half.x},
 		        .d0 = {d0, v.half.y},
 		        .eye = {eye, v.half.z},

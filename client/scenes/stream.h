@@ -28,6 +28,7 @@
 #include "guard_view.h"
 #include "gui_settings.h"
 #include "render/imgui_impl.h"
+#include "room_edit.h"
 #include "scene.h"
 #include "scenes/input_profile.h"
 #include "scan_paint.h"
@@ -293,11 +294,71 @@ private:
 		bool full = false;
 	};
 	std::optional<boundary_tool> guard_tool;
+	// Boxes, walls and edges are changed by pointing at them, in stream_edit.cpp. Also uses stream_tab::foveation_settings,
+	// with a small window that can be used at the same time
+	struct room_editor
+	{
+		struct thing
+		{
+			bool cutout = false; // a passthrough box, otherwise a boundary
+			size_t index = 0;
+			bool operator==(const thing &) const = default;
+		};
+		struct snapshot
+		{
+			std::vector<room_guard::boundary> boundaries;
+			std::vector<box_layout> layouts;
+			size_t active;
+		};
+		std::optional<thing> selected, pointed;
+		room_edit::handle over = room_edit::handle::none; // of the selected thing
+		float reach = 0; // to what the controller points at
+		room_edit::ray ray;
+		std::optional<room_edit::drag> drag;
+		// Ends of other walls that move along with the left and the right one
+		struct joint
+		{
+			size_t boundary;
+			bool left, with_left;
+		};
+		std::vector<joint> joints;
+		std::vector<::passthrough_box> joint_start;
+		bool keep_corners = true;
+
+		std::vector<snapshot> before; // for undo, the last one at the end
+		std::string last_change;
+		double last_change_time = 0;
+		uint32_t stage_changes = 0;
+
+		// Buttons held at the start are ignored until they are released
+		bool trigger_held = true;
+		bool cancel_held = true;
+		bool on_window = false;
+		bool placed = false; // the window
+		glm::vec3 menu_position{0}; // where the menu was before
+		glm::quat menu_orientation{1, 0, 0, 0};
+	};
+	std::optional<room_editor> editor;
+	bool back_to_editor = false; // when marking something new is finished
+	void open_editor();
+	void close_editor();
+	bool update_editor(XrTime now, float period); // true if the controllers belong to the window
+	std::vector<room_editor::thing> editor_things() const;
+	::passthrough_box editor_box(const room_editor::thing & t) const; // in the coordinates of the headset
+	void editor_put(const room_editor::thing & t, const ::passthrough_box & box);
+	room_edit::shape editor_shape(const room_editor::thing & t) const;
+	void editor_select(std::optional<room_editor::thing> t);
+	void editor_remember(const std::string & what);
+	void editor_undo();
+	std::vector<room_guard::mark> editor_marks() const; // in the coordinates of the room
+	void gui_room_editor();
+	wivrn::gui::settings_context make_settings_context();
 	std::optional<guard_view> guard;
 	guard_loader guard_pc;
 	std::string guard_shown; // room of the floor plan that guard has
 	size_t guard_suggestion = 0;
-	XrTime guard_time = 0, guard_begin = 0;
+	XrTime guard_time = 0, guard_begin = 0, box_time = 0;
+	room_guard::body body_now(XrTime now) const; // in the coordinates of the headset
 	bool guard_known = false; // place of the room, in the last frame
 	bool guard_told = false; // the user knows that there are no warnings
 	const room_guard::plan * floor_plan() const;

@@ -27,7 +27,7 @@ layout(push_constant) uniform pc
 
 	// passthrough box, see passthrough_box.h
 	// This is the first box. When there are more, w also holds their number times 8
-	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking, 3 cut out with outline
+	vec4 box_dx; // w: 0 off, 1 cut out, 2 marking, 3 cut out with outline, plus the faded part, less than 1
 	vec4 box_dy; // w of these three: half size of the box in metres
 	vec4 box_d0;
 	vec4 box_eye;
@@ -126,7 +126,7 @@ vec2 box_coverage(box_t box)
 	// The edges on the far side are dimmer
 	float front = box_edge(box, box.eye.xyz + dir * t_near) * (t_near > 0.0 ? 1.0 : 0.0);
 	float back = box_edge(box, box.eye.xyz + dir * t_far) * 0.4;
-	return vec2(coverage, coverage * max(front, back));
+	return vec2(coverage, coverage * max(front, back)) * (1.0 - fract(box.dx.w));
 }
 
 // Strip with the frame number near the bottom of the picture: blue on black, so it can be read on any background
@@ -142,7 +142,7 @@ vec4 scan_strip()
 
 void main()
 {
-	float mode = many_boxes ? mod(box_dx.w, 8.0) : box_dx.w;
+	float mode = floor(many_boxes ? mod(box_dx.w, 8.0) : box_dx.w);
 	if (mode > 3.5)
 	{
 		outColor = scan_strip();
@@ -198,7 +198,7 @@ void main()
 			{
 				vec2 c = box_coverage(extra[i]);
 				coverage.x = 1.0 - (1.0 - coverage.x) * (1.0 - c.x);
-				if (extra[i].dx.w > 2.5)
+				if (extra[i].dx.w >= 3.0)
 					coverage.y = max(coverage.y, c.y);
 			}
 		}

@@ -147,6 +147,23 @@ void set::remove_current()
 	selected = selected ? selected - 1 : 0;
 }
 
+// 5 cm between showing and hiding, so that it doesn't flicker at the limit
+static bool is_near(bool before, float distance, float show)
+{
+	return distance < show + (before ? 0.05f : 0.f) or std::isinf(show);
+}
+
+void update_boxes(std::vector<named_box> & boxes, const body & who, const settings & options, float seconds, bool everything)
+{
+	for (auto & b: boxes)
+	{
+		b.near = is_near(b.near, distance(b.box, who, options.above), b.from.distance(options.show));
+		const float want = everything or b.near;
+		const float step = seconds * (want > b.light ? 6 : 3);
+		b.light += std::clamp(want - b.light, -step, step);
+	}
+}
+
 void set::update(const body & who, const box_set & room, float seconds, bool everything)
 {
 	for (auto & b: boundaries)
@@ -158,14 +175,18 @@ void set::update(const body & who, const box_set & room, float seconds, bool eve
 			continue;
 		}
 		const float d = distance(b.box, who, options.above);
-		// 5 cm between showing and hiding, so that it doesn't flicker at the limit
-		b.near = d < options.show + (b.near ? 0.05f : 0.f);
+		const float show = b.from.distance(options.show);
+		b.near = is_near(b.near, d, show);
 		float want = 0;
 		if (everything)
 			want = 1;
 		else if (b.near and b.enabled and options.boundaries)
 			// Visible from the start: a warning that begins at nothing is noticed too late
-			want = std::clamp(1 - (d - options.full) / std::max(options.show - options.full, 0.01f), 0.25f, 1.f);
+		{
+			// An own distance also moves the one of full strength
+			const float full = options.full * show / options.show;
+			want = std::isinf(show) ? 1 : std::clamp(1 - (d - full) / std::max(show - full, 0.01f), 0.25f, 1.f);
+		}
 		// Quick to appear, slower to go
 		const float step = seconds * (want > b.light ? 8 : 3);
 		b.light += std::clamp(want - b.light, -step, step);
@@ -209,6 +230,7 @@ void set::save(std::ostream & json) const
 		comma = ",";
 		for (const auto & [key, member]: box_fields)
 			json << ",\"" << key << "\":" << member(box);
+		b.from.save(json);
 		json << "}";
 	}
 	json << "]";
@@ -235,6 +257,7 @@ void set::load(const simdjson::dom::element & root)
 			b.enabled = v;
 		for (const auto & [key, member]: box_fields)
 			member(b.box) = number(e[key], member(b.box));
+		b.from.load(e);
 		if (sane(b.box) and boundaries.size() < max_boundaries)
 			boundaries.push_back(b);
 	}

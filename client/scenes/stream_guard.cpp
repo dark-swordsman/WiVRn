@@ -50,6 +50,16 @@ void scenes::stream::guard_room_found()
 	still_there.found();
 }
 
+room_guard::body scenes::stream::body_now(XrTime now) const
+{
+	room_guard::body who;
+	const XrSpace world = application::space(xr::spaces::world);
+	for (auto [i, space]: {std::pair{0, xr::spaces::view}, std::pair{1, xr::spaces::grip_left}, std::pair{2, xr::spaces::grip_right}})
+		if (auto place = application::locate_controller(application::space(space), world, now))
+			who.parts[i] = place->first;
+	return who;
+}
+
 bool scenes::stream::update_guard(XrTime now)
 {
 	auto & config = application::get_config();
@@ -59,9 +69,8 @@ bool scenes::stream::update_guard(XrTime now)
 	const float passed = guard_time ? std::clamp(float((now - guard_time) * 1e-9), 0.f, 0.1f) : 0;
 	guard_time = now;
 
-	const XrSpace world = application::space(xr::spaces::world);
-	const auto head = application::locate_controller(application::space(xr::spaces::view), world, now);
-	still_there.update(seconds, stage_changes, head ? std::optional(head->first) : std::nullopt);
+	room_guard::body who = body_now(now);
+	still_there.update(seconds, stage_changes, who.parts[0]);
 
 	if (auto p = guard_pc.take())
 	{
@@ -98,16 +107,21 @@ bool scenes::stream::update_guard(XrTime now)
 		guard_pc.want(seconds);
 
 	// The scanner must not see them. While something is touched or moved, only what belongs to it is shown
+	if (editor and not scan)
+	{
+		if (not guard)
+			guard.emplace(device, defoveator->get_renderpass());
+		const auto marks = editor_marks();
+		static const std::vector<room_guard::boundary> none;
+		return guard->prepare(set, room, who, true, none, std::nullopt, &marks);
+	}
 	if (scan or tool or marking or not room.place_valid or (not known and not page and not guard_tool) or not(set.any() or page or guard_tool))
 		return false;
 
 	const auto to_room = room.place.inverse();
-	room_guard::body who;
-	if (head)
-		who.parts[0] = to_room(head->first);
-	for (auto [i, space]: {std::pair{1, xr::spaces::grip_left}, std::pair{2, xr::spaces::grip_right}})
-		if (auto hand = application::locate_controller(application::space(space), world, now))
-			who.parts[i] = to_room(hand->first);
+	for (auto & p: who.parts)
+		if (p)
+			p = to_room(*p);
 
 	const bool everything = page or guard_tool;
 	set.update(who, room, passed, everything);
@@ -141,6 +155,7 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 		        spdlog::info("Room warnings: the user says that the room is in the right place");
 		        still_there.found(); },
 	        .find = [this] { start_scan(true, false); },
+	        .edit = [this] { open_editor(); },
 	        .mark = [this](room_guard::boundary::shape kind) {
 		        guard_tool = boundary_tool{.kind = kind};
 		        next_gui_status = stream_tab::foveation_settings; },

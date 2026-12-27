@@ -70,6 +70,7 @@ struct boundary
 	std::string room; // the saved room it belongs to
 	shape kind = shape::box;
 	bool enabled = true;
+	shown_from from;
 	passthrough_box box; // in the coordinates of that room, without space in front and on the sides
 
 	// Not saved, see update()
@@ -88,6 +89,10 @@ constexpr uint16_t port = 47601;
 float distance(const passthrough_box & b, glm::vec3 p);
 // Nearest part of the body that could touch it. Low things count for all, things overhead only for a hand (or head) that is up there
 float distance(const passthrough_box & b, const body & who, float above);
+
+// The cutout boxes show from the same distance, unless they have their own. They are as good as there or not there: half of the
+// real room is no use. who: in the coordinates of the headset, like the boxes. everything: show all, while they are edited
+void update_boxes(std::vector<named_box> & boxes, const body & who, const settings & options, float seconds, bool everything = false);
 
 struct set
 {

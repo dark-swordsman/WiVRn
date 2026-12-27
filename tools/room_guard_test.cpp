@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <array>
 #include <iostream>
 #include <simdjson.h>
 #include <sstream>
@@ -116,6 +117,43 @@ static void fading()
 	CHECK(stand(-0.9) == 0);
 }
 
+// A box or boundary can have its own distance, or show always
+static void own_distance()
+{
+	const auto room = known();
+	set s;
+	s.options.boundaries = true;
+	CHECK(s.add("Wall", boundary::shape::wall, box_at({0, 0, -1}, 2, 0.06, 2), room));
+	auto & b = s.boundaries[0];
+	const auto stand = [&](float z) { for (int i = 0; i < 90; ++i) s.update({{glm::vec3{0, 1.6, z}}}, room, 0.0139f); return b.light; };
+	CHECK(stand(0) == 0);
+	b.from.how = shown_from::kind::own;
+	b.from.own = 1.4;
+	CHECK(near(stand(0), 0.5)); // twice the standard 70 and 30 cm: 100 is halfway from 140 to 60
+	CHECK(near(stand(-0.5), 1) and stand(0.5) == 0);
+	b.from.own = 0.3;
+	CHECK(stand(-0.6) == 0 and stand(-0.75) > 0.2);
+	b.from.how = shown_from::kind::always;
+	CHECK(stand(20) == 1);
+	b.enabled = false;
+	CHECK(stand(20) == 0);
+
+	std::vector<named_box> boxes(3);
+	for (auto & x: boxes)
+		x.box = box_at({0, 0.7, -1}, 1, 0.3, 0.2);
+	boxes[1].from = {shown_from::kind::own, 1.2};
+	boxes[2].from.how = shown_from::kind::always;
+	const auto lights = [&](float z, int frames = 90, bool everything = false) { for (int i = 0; i < frames; ++i) update_boxes(boxes, {{glm::vec3{0, 1.6, z}}}, s.options, 0.0139f, everything); return std::array{boxes[0].light, boxes[1].light, boxes[2].light}; };
+	CHECK((lights(3) == std::array{0.f, 0.f, 1.f}));
+	CHECK((lights(0) == std::array{0.f, 1.f, 1.f}));
+	CHECK((lights(-0.35) == std::array{1.f, 1.f, 1.f})); // fully, not by distance
+	CHECK(lights(-0.27)[0] == 1 and lights(-0.23)[0] == 0 and lights(-0.27)[0] == 0); // no flicker at the limit
+	s.options.show = 1.1; // the common setting moves those without their own
+	CHECK((lights(0) == std::array{1.f, 1.f, 1.f}));
+	CHECK((lights(3) == std::array{0.f, 0.f, 1.f}) and (lights(3, 90, true) == std::array{1.f, 1.f, 1.f}));
+	CHECK(lights(3, 1)[0] > 0.9f); // it fades
+}
+
 static void rooms()
 {
 	const level_pose p1{0.5, {1, 0.1, -2}}, p2{-2, {0.3, -0.2, 1}};
@@ -172,6 +210,7 @@ static void settings_file()
 	s.options = {.dots = true, .outline = true, .show = 1.2, .outline_range = 5};
 	s.add("A \"name\"", boundary::shape::edge, box_at({1, 0.7, -2}, 1.5, 0.04, 0.02, 0.02, 1), room);
 	s.boundaries[0].enabled = false;
+	s.boundaries[0].from = {shown_from::kind::own, 1.7};
 	std::stringstream json;
 	json << "{\"a\":1";
 	s.save(json);
@@ -181,12 +220,14 @@ static void settings_file()
 	CHECK(t.boundaries.size() == 1);
 	const auto & b = t.boundaries.at(0);
 	CHECK(b.name == "A \"name\"" and b.room == "r" and b.kind == boundary::shape::edge and not b.enabled and near(b.box.width, 1.5) and near(b.box.yaw, 1) and near(b.box.origin.z, -2) and b.box.front == 0);
+	CHECK(b.from.how == shown_from::kind::own and near(b.from.own, 1.7));
 
 	// From an older version, and damaged ones
 	CHECK(loaded("{\"a\":1}").boundaries.empty() and not loaded("{\"a\":1}").any());
 	const auto odd = loaded(R"({"room_guard":{"dots":"yes","show":-5,"full":"x"},"room_boundaries":[{"name":3,"x":1e30,"width":1,"depth":1},{"width":1,"depth":1,"above":1},7]})");
 	CHECK(not odd.options.dots and near(odd.options.show, 0.1) and near(odd.options.full, 0.3));
 	CHECK(odd.boundaries.size() == 1);
+	CHECK(odd.boundaries.at(0).from.how == shown_from::kind::standard); // from before there was a choice
 }
 
 static void trusting()
@@ -280,6 +321,7 @@ int main()
 {
 	distances();
 	fading();
+	own_distance();
 	rooms();
 	settings_file();
 	trusting();

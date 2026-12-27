@@ -62,6 +62,27 @@ struct level_pose
 	}
 };
 
+// From how far away something shows: like everything else, from a distance of its own, or always
+struct shown_from
+{
+	enum class kind
+	{
+		standard,
+		own,
+		always,
+	};
+	static constexpr float min = 0.1, max = 3;
+	kind how = kind::standard;
+	float own = 0.7; // metres, kept while another kind is chosen
+
+	float distance(float standard) const
+	{
+		return how == kind::always ? INFINITY : how == kind::own ? own : standard;
+	}
+	void save(std::ostream & json) const;
+	void load(const simdjson::dom::element & e);
+};
+
 struct named_box
 {
 	std::string name;
@@ -70,8 +91,11 @@ struct named_box
 	bool piano = false; // the box that is saved with the room on the PC
 	bool anchored = false; // its position belongs to box_set::place
 	passthrough_box box;
+	shown_from from;
 
 	// Not saved
+	bool near = false; // close enough to show
+	float light = 0; // 0 to 1, how much of the room it shows
 	bool fresh = false; // marked since the app started, without a jump of the coordinates after it
 	bool behind = false; // the user is behind a one-sided box, see visible_from()
 

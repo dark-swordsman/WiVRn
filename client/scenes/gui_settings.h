@@ -63,6 +63,23 @@ struct settings_context
 	std::function<void()> fine_tune;                     // move the box by hand
 	std::function<void()> show_room;                     // draw the saved room over the real one, and move it by hand
 	std::function<void()> save_scanned_room;             // make the last recording the saved room
+	std::function<void()> edit_room;                     // change boxes and boundaries by pointing at them
+};
+
+// what the window of the room editor needs
+struct edit_context
+{
+	named_box * cutout = nullptr; // one of these two is selected, or nothing
+	room_guard::boundary * boundary = nullptr;
+	bool place_known = false;
+	bool can_undo = false;
+	bool * keep_corners = nullptr;
+	std::function<void(const std::string &)> remember; // before each change, with a name for the kind of change
+	std::function<void()> undo;
+	std::function<void()> remove;
+	std::function<void()> done;
+	std::function<void()> mark_cutout;
+	std::function<void(room_guard::boundary::shape)> mark;
 };
 
 // what the page about warnings needs from the stream
@@ -76,6 +93,7 @@ struct guard_context
 	size_t * suggestion = nullptr;
 	std::function<void()> confirm;
 	std::function<void()> find;
+	std::function<void()> edit;
 	std::function<void(room_guard::boundary::shape)> mark;
 	std::function<void()> move;
 };
@@ -90,6 +108,7 @@ void settings_system(const settings_context &);
 void settings_theme(const settings_context &);
 void settings_passthrough_box(const settings_context &);
 void settings_boundaries(const settings_context &, const guard_context &);
+void settings_room_editor(const settings_context &, const edit_context &);
 void settings_debug(const settings_context &);
 // What the room scan recorder on the PC is doing, empty if it is not running
 std::optional<std::string> pc_recorder_status();

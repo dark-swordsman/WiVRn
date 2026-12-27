@@ -202,6 +202,33 @@ void render_settings(const wivrn::gui::settings_context & ctx, const char * card
 	ImGui::PopStyleVar();
 }
 
+// From how far away one box or boundary shows. before, after: around each change
+void add_shown_from(std::vector<setting> & list, shown_from & from, float standard, std::function<void()> before, std::function<void()> after)
+{
+	list.push_back({
+	        .id = "##shown_from",
+	        .label = _("Appears"),
+	        .description = _("When you or your hands come near."),
+	        .ui = ui_kind::combo,
+	        .get_int = [&from] { return int(from.how); },
+	        .set_int = [&from, before, after](int v) { before(); from.how = shown_from::kind(v); after(); },
+	        .options = [standard] { return std::vector<std::string>{fmt::format(_F("Like the others ({:.0f} cm)"), standard * 100), _("At its own distance"), _("Always")}; },
+	        .title = _("Appears"),
+	});
+	if (from.how == shown_from::kind::own)
+		list.push_back({
+		        .id = "##shown_from_own",
+		        .label = _("Its own distance"),
+		        .ui = ui_kind::slider,
+		        .get_int = [&from] { return int(std::lround(from.own * 100)); },
+		        .set_int = [&from, before, after](int v) { before(); from.own = std::clamp(v / 100.f, shown_from::min, shown_from::max); after(); },
+		        .v_min = int(shown_from::min * 100),
+		        .v_max = int(shown_from::max * 100),
+		        .fmt = "%d cm",
+		        .default_int = int(std::lround(standard * 100)),
+		});
+}
+
 template <typename Range, typename T>
 std::optional<int> index(const Range & range, const T & value)
 {
@@ -949,6 +976,15 @@ void settings_passthrough_box(const settings_context & ctx)
 		});
 	}
 	const bool full = set.boxes().size() >= box_set::max_boxes;
+	if (ctx.edit_room)
+		list.push_back({
+		        .id = "##box_edit",
+		        .label = _("Edit in the room"),
+		        .description = _("Point at a box to change it: move it, or drag its sides."),
+		        .ui = ui_kind::button,
+		        .button_label = _("Edit by pointing"),
+		        .on_click = ctx.edit_room,
+		});
 	list.push_back({
 	        .id = "##box_add",
 	        .label = _("New box"),
@@ -1010,6 +1046,7 @@ void settings_passthrough_box(const settings_context & ctx)
 	        .get_bool = [box] { return box->enabled; },
 	        .set_bool = [&config, box](bool v) { box->enabled = v; config.save(); },
 	});
+	add_shown_from(list, box->from, config.guard.options.show, [] {}, [&config] { config.save(); });
 	list.push_back({
 	        .id = "##box_one_sided",
 	        .label = _("Only from the front"),
@@ -1119,7 +1156,7 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 		        .default_int = int(std::lround(standard.*member * scale)),
 		});
 	};
-	slider("##guard_show", _("Appears at"), _("Distance over the floor from your head or a hand. Height does not matter, so low things count too."), &room_guard::settings::show, 100, 20, 200, "%d cm");
+	slider("##guard_show", _("Appears at"), _("Distance over the floor from your head or a hand. Height does not matter, so low things count too. Passthrough boxes use it as well. Each one can have its own."), &room_guard::settings::show, 100, 20, 200, "%d cm");
 	slider("##guard_full", _("Full strength at"), "", &room_guard::settings::full, 100, 0, 150, "%d cm");
 	slider("##guard_above", _("Reach upwards"), _("Things higher than this above a hand or your eyes don't count: a lamp warns only when you reach for it."), &room_guard::settings::above, 100, 0, 150, "%d cm");
 	slider("##guard_dots_strength", _("Strength of the dots"), "", &room_guard::settings::dots_strength, 100, 10, 100, "%d%%");
@@ -1144,6 +1181,14 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 		        .disabled_tooltip = full ? fmt::format(_F("At most {} boundaries."), room_guard::max_boundaries) : find_first,
 		});
 	};
+	list.push_back({
+	        .id = "##guard_edit",
+	        .label = _("Edit in the room"),
+	        .description = _("Point at a wall, box or edge to change it: move it, or drag its sides and corners."),
+	        .ui = ui_kind::button,
+	        .button_label = _("Edit by pointing"),
+	        .on_click = room.edit,
+	});
 	using shape = room_guard::boundary::shape;
 	add("##guard_wall", _("New walls"), _("Touch one corner after another: each one continues from the last."), _("Mark walls"), shape::wall);
 	add("##guard_box", _("New box"), _("Touch two front corners and the back of a desk, shelf or bed."), _("Mark a solid box"), shape::box);
@@ -1233,6 +1278,7 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 	        .get_bool = [b] { return b->enabled; },
 	        .set_bool = [&config, b](bool v) { b->enabled = v; config.save(); },
 	});
+	add_shown_from(list, b->from, o.show, [] {}, [&config] { config.save(); });
 	list.push_back({
 	        .id = "##guard_move",
 	        .label = _("Position"),
@@ -1260,6 +1306,92 @@ void settings_boundaries(const settings_context & ctx, const guard_context & roo
 	});
 	ui::page_header(b->name, "");
 	render_settings(ctx, "##boundaries_one", list);
+}
+
+// The window next to the room while things are changed by pointing at them
+void settings_room_editor(const settings_context & ctx, const edit_context & e)
+{
+	auto & config = ctx.config;
+	std::vector<setting> list;
+	const auto button = [&](const char * id, std::string label, std::string description, std::string text, std::function<void()> action, bool enabled = true, std::string why = "") {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(description),
+		        .ui = ui_kind::button,
+		        .button_label = std::move(text),
+		        .on_click = std::move(action),
+		        .enabled = [enabled] { return enabled; },
+		        .disabled_tooltip = std::move(why),
+		});
+	};
+	const auto save = [&config] { config.save(); };
+	const auto thing = [&](auto * x, auto & owner, const std::vector<std::string> & common) {
+		std::vector<std::string> choices{x->name};
+		for (const auto & name: common)
+			if (auto n = owner.free_name(name, x); n != x->name)
+				choices.push_back(n);
+		list.push_back({
+		        .id = "##edit_name",
+		        .label = _("Name"),
+		        .ui = ui_kind::combo,
+		        .get_int = [] { return 0; },
+		        .set_int = [x, choices, &e, save](int v) { e.remember("name"); x->name = choices[v]; save(); },
+		        .options = [choices] { return choices; },
+		        .title = _("Name"),
+		});
+		add_shown_from(list, x->from, config.guard.options.show, [&e] { e.remember("shown"); }, save);
+		list.push_back({
+		        .id = "##edit_on",
+		        .label = _("In use"),
+		        .ui = ui_kind::toggle,
+		        .get_bool = [x] { return x->enabled; },
+		        .set_bool = [x, &e, save](bool v) { e.remember("enabled"); x->enabled = v; save(); },
+		});
+	};
+
+	if (e.cutout)
+	{
+		ui::page_header(e.cutout->name, _("Shows the real room. Drag it with the trigger, or drag one of its dots."));
+		thing(e.cutout, config.boxes, {_("Piano"), _("Desk"), _("Table"), _("Keyboard"), _("Monitor"), _("Couch"), _("Chair"), _("Shelf"), _("Door"), _("Window"), _("Drink"), _("Box")});
+		list.push_back({
+		        .id = "##edit_one_sided",
+		        .label = _("Only from the front"),
+		        .ui = ui_kind::toggle,
+		        .get_bool = [&e] { return e.cutout->one_sided; },
+		        .set_bool = [&e, save](bool v) { e.remember("one_sided"); e.cutout->one_sided = v; save(); },
+		});
+	}
+	else if (e.boundary)
+	{
+		using shape = room_guard::boundary::shape;
+		ui::page_header(e.boundary->name, e.boundary->kind == shape::box ? _("Warns you. Drag it with the trigger, or drag one of its dots.") : _("Warns you. Drag it with the trigger, or drag one of its ends."));
+		thing(e.boundary, config.guard, {_("Wall"), _("Desk"), _("Table"), _("Shelf"), _("Cabinet"), _("Bed"), _("Couch"), _("Chair"), _("Piano"), _("Door"), _("Window"), _("Lamp"), _("Step"), _("Corner"), _("Box"), _("Edge")});
+		if (e.boundary->kind == shape::wall)
+			list.push_back({
+			        .id = "##edit_corners",
+			        .label = _("Keep corners together"),
+			        .description = _("Walls that meet in a corner stay joined."),
+			        .ui = ui_kind::toggle,
+			        .get_bool = [&e] { return *e.keep_corners; },
+			        .set_bool = [&e](bool v) { *e.keep_corners = v; },
+			});
+	}
+	else
+	{
+		using shape = room_guard::boundary::shape;
+		ui::page_header(_("Edit in the room"), _("Point at something and pull the trigger to choose it.\nThen drag it, or drag its dots. The stick turns it and moves it closer or away."));
+		const std::string find_first = _("Use Find my room first.");
+		button("##edit_wall", _("New walls"), _("Touch one corner after another."), _("Mark walls"), [&e] { e.mark(shape::wall); }, e.place_known, find_first);
+		button("##edit_box", _("New box"), _("Warns you about a desk, shelf or bed."), _("Mark a solid box"), [&e] { e.mark(shape::box); }, e.place_known, find_first);
+		button("##edit_edge", _("New edge"), _("A table edge, a step or a beam."), _("Mark an edge"), [&e] { e.mark(shape::edge); }, e.place_known, find_first);
+		button("##edit_cutout", _("New passthrough box"), _("Shows the real thing."), _("Mark a new box"), e.mark_cutout, config.boxes.boxes().size() < box_set::max_boxes, fmt::format(_F("At most {} boxes in a layout."), box_set::max_boxes));
+	}
+	if (e.cutout or e.boundary)
+		button("##edit_remove", _("Remove"), _("Undo brings it back."), _("Delete it"), e.remove);
+	button("##edit_undo", _("Last change"), "", _("Undo"), e.undo, e.can_undo);
+	button("##edit_done", _("Finished"), _("Or press B."), _("Done"), e.done);
+	render_settings(ctx, "##room_editor", list);
 }
 
 // The recorder on the PC writes "<unix time> <text>" to a system property over adb every few seconds

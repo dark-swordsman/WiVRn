@@ -1687,6 +1687,16 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		mode = tool->what == room_tool::kind::box ? ::passthrough_box::mode::outline : ::passthrough_box::mode::marking;
 		edited = config.boxes.current();
 	}
+	else if (editor)
+	{
+		// The real room everywhere, and nothing highlighted. Its lines are drawn by guard_view
+		for (auto & r: res)
+		{
+			r.first = ::passthrough_box::nothing();
+			r.first.dx.w = float(::passthrough_box::mode::marking);
+		}
+		return res;
+	}
 	else if (guard_tool)
 	{
 		box = guard_tool->box;
@@ -1766,7 +1776,7 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		}
 	}
 
-	const auto add = [&](const ::passthrough_box & b, ::passthrough_box::mode m) {
+	const auto add = [&](const ::passthrough_box & b, ::passthrough_box::mode m, float strength = 1) {
 		for (size_t i = 0; i < view_count; ++i)
 		{
 			const auto & q = pose[i].orientation;
@@ -1778,7 +1788,8 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 			        std::tan(fov[i].angleLeft),
 			        std::tan(fov[i].angleRight),
 			        std::tan(fov[i].angleUp),
-			        std::tan(fov[i].angleDown));
+			        std::tan(fov[i].angleDown),
+			        strength);
 			// Boxes outside of the picture cost nothing. While marking, the mode of the only box is needed
 			if (m == ::passthrough_box::mode::marking or ::passthrough_box::in_view(u))
 				res[i].add(u);
@@ -1792,9 +1803,13 @@ std::array<passthrough_box::uniforms, scenes::stream::view_count> scenes::stream
 		const auto & l = views[0].pose.position;
 		const auto & r = views[1].pose.position;
 		const glm::vec3 head{(l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2};
+		// While boxes are changed, all of them show
+		const bool everything = mode != ::passthrough_box::mode::cutout or (gui_status == stream_tab::settings and current_settings_page == settings_page::passthrough_box);
+		room_guard::update_boxes(config.boxes.boxes(), body_now(display_time), config.guard.options, box_time ? std::clamp(float((display_time - box_time) * 1e-9), 0.f, 0.1f) : 0, everything);
+		box_time = display_time;
 		for (auto & b: config.boxes.boxes())
-			if (&b != edited and b.enabled and b.box.valid() and b.visible_from(head))
-				add(b.box, ::passthrough_box::mode::cutout);
+			if (&b != edited and b.enabled and b.box.valid() and b.visible_from(head) and b.light > 0.01f)
+				add(b.box, ::passthrough_box::mode::cutout, b.light);
 	}
 	// Keep passthrough running while no box is in view: switching it on takes a moment
 	for (auto & r: res)

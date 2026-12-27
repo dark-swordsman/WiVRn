@@ -97,8 +97,8 @@ public:
 	void set_plan(const room_guard::plan & plan);
 
 	// Decides what is drawn in this frame. who: in room coordinates. Returns false if there is nothing.
-	// The previous frame must be finished
-	bool prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion);
+	// only: draw these instead of the boundaries and suggestions. The previous frame must be finished
+	bool prepare(const room_guard::set & set, const box_set & room, const room_guard::body & who, bool show_all, const std::vector<room_guard::boundary> & suggestions, std::optional<size_t> selected_suggestion, const std::vector<room_guard::mark> * only = nullptr);
 
 	// Inside of the render pass
 	void draw(vk::raii::CommandBuffer & command_buffer, uint32_t view, const XrPosef & picture, const XrPosef & eye, const XrFovf & fov);

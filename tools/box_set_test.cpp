@@ -63,8 +63,10 @@ int main()
 		CHECK(s.boxes().size() == 2);
 
 		// The app restarts and the coordinates are different: everything follows, in both layouts
+		s.boxes()[1].from = {shown_from::kind(n % 3), 1.25};
 		s = reload(s);
 		CHECK(not s.place_valid);
+		CHECK(s.boxes()[1].from.how == shown_from::kind(n % 3) and s.boxes()[1].from.own == 1.25f and s.boxes()[0].from.how == shown_from::kind::standard);
 		CHECK(s.found("r", p2, at(p2, piano)).empty());
 		for (const auto & l: s.layouts)
 		{
