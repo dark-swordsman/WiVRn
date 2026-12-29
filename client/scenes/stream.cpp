@@ -1623,7 +1623,7 @@ bool scenes::stream::update_scan(XrTime now)
 	const auto & config = application::get_config();
 	if (scan->begin == 0)
 	{
-		const int64_t seconds = scan->automatic ? 20 : scan->find ? 60 : recording_limit::seconds();
+		const int64_t seconds = scan->find ? 60 : recording_limit::seconds();
 		scan->begin = now + 3'000'000'000;
 		scan->end = scan->begin + seconds * 1'000'000'000;
 		const int64_t offset = boot_clock_offset();

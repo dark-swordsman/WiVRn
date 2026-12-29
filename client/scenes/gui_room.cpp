@@ -675,7 +675,7 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 	list.push_back({
 	        .id = "##find_match",
 	        .label = _("Find my room ends at"),
-	        .description = _("Smaller needs a longer look around, and is not always reached: then it takes the best after a minute. A takes it earlier. The search at the start always ends early."),
+	        .description = _("Smaller needs a longer look around, and is not always reached: then it takes the best after a minute. A takes it earlier. Also for the search at the start."),
 	        .ui = ui_kind::segmented,
 	        .get_int = [&config] { return config.find_room_match > 10 ? 0 : config.find_room_match > 5 ? 1
 		                                                                                           : 2; },

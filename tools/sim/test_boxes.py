@@ -44,7 +44,7 @@ def old_settings():
 @test
 def find_at_start():
     """the room is looked for once at the start; the answer moves all boxes in all layouts; later it is only suggested"""
-    place = (.6, .3, .05, -.2); h = ready(layouts([SET[0], SET[2]], [SET[1]])); state(h); q = h.wait(START, timeout=15); check(q[6] == 'find' and int(q[1]) == 20, 'looks on its own, for 20 seconds'); stop = threading.Event(); threading.Thread(target=lambda: [(state(h), h.status('look around')) for _ in iter(lambda: stop.wait(5), True)], daemon=True).start()
+    place = (.6, .3, .05, -.2); h = ready(layouts([SET[0], SET[2]], [SET[1]])); state(h); q = h.wait(START, timeout=15); check(q[6] == 'find' and int(q[1]) == 60, 'looks on its own, for a minute at most'); stop = threading.Event(); threading.Thread(target=lambda: [(state(h), h.status('look around')) for _ in iter(lambda: stop.wait(5), True)], daemon=True).start()
     time.sleep(3.5); want = [moved(b, *place) for b in SET]; m = h.mark(); answer(h, q, place, want[0]); h.wait('Room found', m); h.wait('to hidden', m); time.sleep(.5); l = h.config()['box_layouts']
     for b, w in ((l[0]['boxes'][0], want[0]), (l[0]['boxes'][1], want[2]), (l[1]['boxes'][0], want[1])): near_box(b, w, f'{b["name"]} followed')
     h.move(.3, head=[-.2, 1.6, .6], look=(30, -12)); time.sleep(.8); check_boxes(h, 'found', [want[0], want[2]])
@@ -64,7 +64,7 @@ def find_not_wanted():
 @test
 def find_gives_up():
     """without an answer the search ends by itself and the stream goes on"""
-    h = ready(layouts([SET[0]])); state(h); h.wait(START); h.wait('scanrec (stop|cancel)', timeout=40); h.wait('to hidden'); time.sleep(1); near_box(boxes(h)['Piano'], SET[0], 'the box is where it was'); check(strip(h.picture()) is None, 'the frame number is gone')
+    h = ready(layouts([SET[0]])); state(h); h.wait(START); h.wait('scanrec (stop|cancel)', timeout=80); h.wait('to hidden'); time.sleep(1); near_box(boxes(h)['Piano'], SET[0], 'the box is where it was'); check(strip(h.picture()) is None, 'the frame number is gone')
 
 @test
 def points_drawn():
