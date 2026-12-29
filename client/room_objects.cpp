@@ -25,12 +25,16 @@ namespace room_objects
 static type kind(room_guard::boundary::shape s)
 {
 	using shape = room_guard::boundary::shape;
-	return s == shape::wall ? type::wall : s == shape::edge ? type::edge : type::box;
+	return s == shape::wall ? type::wall : s == shape::edge ? type::edge
+	                               : s == shape::zone       ? type::zone
+	                                                        : type::box;
 }
 static room_guard::boundary::shape shape_of(type t)
 {
 	using shape = room_guard::boundary::shape;
-	return t == type::wall ? shape::wall : t == type::edge ? shape::edge : shape::box;
+	return t == type::wall ? shape::wall : t == type::edge ? shape::edge
+	                               : t == type::zone       ? shape::zone
+	                                                       : shape::box;
 }
 
 static object make(named_box & b, size_t i)
@@ -110,6 +114,8 @@ bool can_become(room_guard::set & guard, box_set & boxes, ref r, type to)
 		return false;
 	if (o->what == to)
 		return true;
+	if (o->what == type::zone or to == type::zone)
+		return false;
 	if (r.cutout) // the one that is saved with the room has to stay what it is
 		return boxes.place_valid and not boxes.room.empty() and guard.boundaries.size() < room_guard::max_boundaries and not boxes.boxes()[r.index].piano;
 	return to != type::cutout or boxes.boxes().size() < box_set::max_boxes;

@@ -56,6 +56,8 @@ const char * icon(type t)
 			return ICON_FA_CUBE;
 		case type::edge:
 			return ICON_FA_MINUS;
+		case type::zone:
+			return ICON_FA_DISPLAY;
 		default:
 			return ICON_FA_EYE;
 	}
@@ -70,6 +72,8 @@ std::string type_name(type t)
 			return _("Box");
 		case type::edge:
 			return _("Edge");
+		case type::zone:
+			return _("Screen zone");
 		default:
 			return _("Cutout");
 	}
@@ -77,7 +81,8 @@ std::string type_name(type t)
 // The same colours as in the room
 ImVec4 colour(type t)
 {
-	return t == type::cutout ? ImVec4{0.25, 0.65, 1, 1} : ImVec4{1, 0.5, 0.1, 1};
+	return t == type::cutout ? ImVec4{0.25, 0.65, 1, 1} : t == type::zone ? ImVec4{0.75, 0.4, 1, 1}
+	                                                                      : ImVec4{1, 0.5, 0.1, 1};
 }
 constexpr ImVec4 chosen_colour{0.1, 0.9, 0.3, 1};
 
@@ -238,6 +243,8 @@ std::string about(const object & o, const guard_context & room, float standard)
 		res += fmt::format(_F("{:.0f} cm high"), (o.box.origin.y - room.floor) * 100);
 	else
 		res += fmt::format(_F("from {:.0f} to {:.0f} cm"), (bottom - room.floor) * 100, (top - room.floor) * 100);
+	if (o.what == type::zone)
+		return res;
 	if (o.from->how == shown_from::kind::always)
 		res += _(", always shows");
 	else if (o.from->how == shown_from::kind::own)
@@ -250,7 +257,7 @@ void object_list(const std::vector<object> & things, const std::optional<object>
 {
 	auto & config = ctx.config;
 	const auto & t = ui::current();
-	size_t counts[4]{};
+	size_t counts[5]{};
 	for (const auto & o: things)
 		++counts[int(o.what)];
 	const std::vector<std::string> filters{
@@ -259,6 +266,7 @@ void object_list(const std::vector<object> & things, const std::optional<object>
 	        fmt::format(_F("Boxes {}"), counts[int(type::box)]),
 	        fmt::format(_F("Edges {}"), counts[int(type::edge)]),
 	        fmt::format(_F("Cutouts {}"), counts[int(type::cutout)]),
+	        fmt::format(_F("Screens {}"), counts[int(type::zone)]),
 	};
 	const bool changed = ui::segmented("##room_filter", filters, &state.filter, {ImGui::GetContentRegionAvail().x, 0});
 	const bool opened = ImGui::GetFrameCount() - state.last_frame > 2;
@@ -318,7 +326,7 @@ void object_list(const std::vector<object> & things, const std::optional<object>
 	}
 }
 
-// Four big buttons to mark something new
+// Big buttons to mark something new
 void add_buttons(const settings_context & ctx, bool place_known, const std::function<void(room_guard::boundary::shape)> & mark, const std::function<void()> & mark_cutout)
 {
 	using shape = room_guard::boundary::shape;
@@ -340,6 +348,45 @@ void add_buttons(const settings_context & ctx, bool place_known, const std::func
 	add(type::edge, _("Mark an edge"), place_known and not full, why, [&] { mark(shape::edge); });
 	ImGui::SameLine();
 	add(type::cutout, _("Mark a cutout"), not cutouts_full, fmt::format(_F("At most {} cutouts in a layout."), box_set::max_boxes), mark_cutout);
+	add(type::zone, _("Screen zone where I am"), place_known and not full, why, [&] { mark(shape::zone); });
+}
+
+// The screens of a zone are placed in WayVR, by hand. The PC shows them for that, wherever the user is
+void screen_rows(std::vector<setting> & list, const settings_context & ctx, int64_t zone, bool here)
+{
+	const auto status = pc_screens_status();
+	const std::string what = status ? status->first : "";
+	const bool arranging = what == "arranging" and status->second == zone;
+	const std::string problem = not status ? _("The screen helper on the PC is not running.") : what == "no-wayvr"              ? _("WayVR is not running.")
+	                                                                                    : what == "old-wayvr"                   ? _("This WayVR cannot place screens.")
+	                                                                                    : what == "no-position" or not here     ? _("Use Find my room first.")
+	                                                                                    : what == "arranging" and not arranging ? _("Another zone is being arranged.")
+	                                                                                                                            : "";
+	list.push_back({
+	        .id = "##zone_arrange",
+	        .label = arranging ? _("Arranging the screens") : _("Its screens"),
+	        .description = arranging ? _("Every change is saved. Switch screens on and off with the watch of WayVR.") : _("Shown by WayVR while you are in this zone. Outside, everything is as usual."),
+	        .ui = ui_kind::button,
+	        .button_label = arranging ? _("Finished") : _("Arrange"),
+	        .on_click = [&ctx, zone, arranging] { ctx.screens(arranging ? "done" : "arrange", zone); },
+	        .enabled = [ok = arranging or (problem.empty() and ctx.screens)] { return ok; },
+	        .disabled_tooltip = problem,
+	});
+	if (not arranging)
+		return;
+	static double sure = -10;
+	const bool again = ImGui::GetTime() - sure < 4;
+	list.push_back({
+	        .id = "##zone_clear",
+	        .label = _("Start again"),
+	        .description = _("Puts all screens in front of you."),
+	        .ui = ui_kind::button,
+	        .button_label = again ? _("Press again to start again") : _("Forget their places"),
+	        .on_click = [&ctx, zone, again] {
+		        sure = again ? -10 : ImGui::GetTime();
+		        if (again)
+			        ctx.screens("clear", zone); },
+	});
 }
 
 // Rows for one thing, the same for all kinds as far as it makes sense.
@@ -351,7 +398,7 @@ void object_settings(std::vector<setting> & list, const settings_context & ctx, 
 
 	std::vector<std::string> names{*o.name};
 	const auto offer = [&](auto & owner, auto * self) {
-		for (const auto & name: {_("Wall"), _("Desk"), _("Table"), _("Keyboard"), _("Monitor"), _("Piano"), _("Shelf"), _("Cabinet"), _("Bed"), _("Couch"), _("Chair"), _("Door"), _("Window"), _("Stairs"), _("Step"), _("Railing"), _("Lamp"), _("Corner"), _("Drink"), _("Box"), _("Edge")})
+		for (const auto & name: {_("Wall"), _("Desk"), _("Table"), _("Keyboard"), _("Monitor"), _("Piano"), _("Shelf"), _("Cabinet"), _("Bed"), _("Couch"), _("Chair"), _("Door"), _("Window"), _("Stairs"), _("Step"), _("Railing"), _("Lamp"), _("Corner"), _("Drink"), _("Box"), _("Edge"), _("Screens")})
 			if (auto n = owner.free_name(name, self); n != self->name)
 				names.push_back(n);
 	};
@@ -368,21 +415,24 @@ void object_settings(std::vector<setting> & list, const settings_context & ctx, 
 	        .options = [names] { return names; },
 	        .title = _("Name"),
 	});
-	list.push_back({
-	        .id = "##object_type",
-	        .label = _("Kind"),
-	        .description = o.where.cutout ? _("Shows the real thing.") : _("Warns you with lines."),
-	        .ui = ui_kind::segmented,
-	        .get_int = [t = int(o.what)] { return t; },
-	        .set_int = [&config, r = o.where, remember, save, &later, became](int v) { later = [&config, r, v, remember, save, became] {
+	if (o.what == type::zone)
+		screen_rows(list, ctx, config.guard.boundaries[o.where.index].id, o.here);
+	else
+		list.push_back({
+		        .id = "##object_type",
+		        .label = _("Kind"),
+		        .description = o.where.cutout ? _("Shows the real thing.") : _("Warns you with lines."),
+		        .ui = ui_kind::segmented,
+		        .get_int = [t = int(o.what)] { return t; },
+		        .set_int = [&config, r = o.where, remember, save, &later, became](int v) { later = [&config, r, v, remember, save, became] {
 			remember("kind");
 			if (room_objects::become(config.guard, config.boxes, r, type(v)))
 				save();
 			became(); }; },
-	        .options = [] { return std::vector<std::string>{type_name(type::wall), type_name(type::box), type_name(type::edge), type_name(type::cutout)}; },
-	        .enabled = [&config, r = o.where] { return room_objects::can_become(config.guard, config.boxes, r, r.cutout ? type::box : type::cutout); },
-	        .disabled_tooltip = o.where.cutout and config.boxes.boxes()[o.where.index].piano ? _("This cutout is saved together with the room: it has to stay one.") : _("Use Find my room first."),
-	});
+		        .options = [] { return std::vector<std::string>{type_name(type::wall), type_name(type::box), type_name(type::edge), type_name(type::cutout)}; },
+		        .enabled = [&config, r = o.where] { return room_objects::can_become(config.guard, config.boxes, r, r.cutout ? type::box : type::cutout); },
+		        .disabled_tooltip = o.where.cutout and config.boxes.boxes()[o.where.index].piano ? _("This cutout is saved together with the room: it has to stay one.") : _("Use Find my room first."),
+		});
 	list.push_back({
 	        .id = "##object_on",
 	        .label = _("In use"),
@@ -393,17 +443,18 @@ void object_settings(std::vector<setting> & list, const settings_context & ctx, 
 
 	shown_from & from = *o.from;
 	const float standard = config.guard.options.show;
-	list.push_back({
-	        .id = "##shown_from",
-	        .label = _("Appears"),
-	        .description = _("When you or your hands come near."),
-	        .ui = ui_kind::combo,
-	        .get_int = [&from] { return int(from.how); },
-	        .set_int = [&from, remember, save](int v) { remember("shown"); from.how = shown_from::kind(v); save(); },
-	        .options = [standard] { return std::vector<std::string>{fmt::format(_F("Like the others ({:.0f} cm)"), standard * 100), _("At its own distance"), _("Always")}; },
-	        .title = _("Appears"),
-	});
-	if (from.how == shown_from::kind::own)
+	if (o.what != type::zone)
+		list.push_back({
+		        .id = "##shown_from",
+		        .label = _("Appears"),
+		        .description = _("When you or your hands come near."),
+		        .ui = ui_kind::combo,
+		        .get_int = [&from] { return int(from.how); },
+		        .set_int = [&from, remember, save](int v) { remember("shown"); from.how = shown_from::kind(v); save(); },
+		        .options = [standard] { return std::vector<std::string>{fmt::format(_F("Like the others ({:.0f} cm)"), standard * 100), _("At its own distance"), _("Always")}; },
+		        .title = _("Appears"),
+		});
+	if (from.how == shown_from::kind::own and o.what != type::zone)
 		list.push_back({
 		        .id = "##shown_from_own",
 		        .label = _("Its own distance"),
@@ -469,6 +520,10 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 	auto & o = guard.options;
 	const auto & standard = ctx.default_config;
 	const bool shown = room.place_known and room.trusted;
+	// What is being arranged has to be easy to end
+	if (const auto s = pc_screens_status(); s and s->first == "arranging")
+		if (const auto it = std::ranges::find(guard.boundaries, s->second, &room_guard::boundary::id); it != guard.boundaries.end() and guard.selected != size_t(it - guard.boundaries.begin()))
+			room_objects::choose(guard, boxes, {false, size_t(it - guard.boundaries.begin())});
 	const auto recorder = pc_recorder_status();
 	std::vector<setting> list;
 	std::function<void()> later;
@@ -500,8 +555,17 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 	ui::page_header(_("Room"), _("Everything you marked: cutouts show the real thing, walls, boxes and edges warn you.\nA help for moving around, not a safety system: moved furniture, people and pets are not in it."));
 
 	// Where is it?
-	const std::string pieces = room.plan ? fmt::format(_F("Floor plan loaded: {} dots, {} lines."), room.plan->dots.size(), room.plan->lines.size()) : room.loading ? _("Loading the floor plan from the PC...") : _("No floor plan from the PC yet.");
-	button("##guard_place", shown ? _("Your room is in place") : _("Warnings are hidden"), shown ? (room.off > passthrough_box::good_match ? fmt::format(_F("It may be about {} cm off: find it again and look around longer, or adjust it."), (room.off + 5) / 10) + "\n" : room.off > 0 ? fmt::format(_F("Lines up to about {} cm."), (room.off + 5) / 10) + " " : "") + pieces : room.place_known ? _("The headset may have moved its coordinates. Look at the lines: if they are still in the right place, say so. Otherwise find your room again.") : _("The place of your room is not known. Look around until the controllers buzz."), _("Find my room"), room.find, recorder.has_value(), _("The recorder on the PC is not running."));
+	const std::string pieces = room.plan ? fmt::format(_F("Floor plan loaded: {} dots, {} lines."), room.plan->dots.size(), room.plan->lines.size()) : room.loading ? _("Loading the floor plan from the PC...")
+	                                                                                                                                                                : _("No floor plan from the PC yet.");
+	button("##guard_place", shown ? _("Your room is in place") : _("Warnings are hidden"), shown              ? (room.off > passthrough_box::good_match ? fmt::format(_F("It may be about {} cm off: find it again and look around longer, or adjust it."), (room.off + 5) / 10) + "\n" : room.off > 0 ? fmt::format(_F("Lines up to about {} cm."), (room.off + 5) / 10) + " "
+	                                                                                                                                                                                                                                                                                                   : "") +
+	                                                                                                                    pieces
+	                                                                                       : room.place_known ? _("The headset may have moved its coordinates. Look at the lines: if they are still in the right place, say so. Otherwise find your room again.")
+	                                                                                                          : _("The place of your room is not known. Look around until the controllers buzz."),
+	       _("Find my room"),
+	       room.find,
+	       recorder.has_value(),
+	       _("The recorder on the PC is not running."));
 	button("##room_adjust", _("Adjust the room"), _("Shows the saved room over the real one. Drag all of it by hand, or touch corners that you marked."), _("Adjust"), room.adjust, room.place_known, _("Use Find my room first."));
 	if (room.place_known and not room.trusted)
 		button("##guard_confirm", _("Still in the right place"), "", _("It is right"), room.confirm);
@@ -613,7 +677,8 @@ void settings_room(const settings_context & ctx, const guard_context & room)
 	        .label = _("Find my room ends at"),
 	        .description = _("Smaller needs a longer look around, and is not always reached: then it takes the best after a minute. A takes it earlier. The search at the start always ends early."),
 	        .ui = ui_kind::segmented,
-	        .get_int = [&config] { return config.find_room_match > 10 ? 0 : config.find_room_match > 5 ? 1 : 2; },
+	        .get_int = [&config] { return config.find_room_match > 10 ? 0 : config.find_room_match > 5 ? 1
+		                                                                                           : 2; },
 	        .set_int = [&config](int v) { config.find_room_match = std::array{20, 10, 5}[std::clamp(v, 0, 2)]; config.save(); },
 	        .options = [] { return std::vector<std::string>{"2 cm", "1 cm", "0.5 cm"}; },
 	        .default_int = 1,

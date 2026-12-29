@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 #include "room_guard.h"
 
 #include "utils/json_string.h"
@@ -24,8 +23,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
+#include <iomanip>
 #include <ostream>
 #include <simdjson.h>
+#include <sstream>
 #include <string_view>
 #include <unordered_set>
 
@@ -34,7 +36,7 @@ namespace
 using namespace room_guard;
 using element = simdjson::simdjson_result<simdjson::dom::element>;
 
-constexpr const char * shapes[] = {"wall", "box", "edge"};
+constexpr const char * shapes[] = {"wall", "box", "edge", "zone"};
 
 constexpr std::pair<const char *, bool settings::*> switches[] = {
         {"dots", &settings::dots},
@@ -88,7 +90,7 @@ float number(element e, float fallback)
 boundary::shape shape(element e)
 {
 	const std::string s = text(e, "box");
-	for (int i = 0; i < 3; ++i)
+	for (int i = 0; i < int(std::size(shapes)); ++i)
 		if (s == shapes[i])
 			return boundary::shape(i);
 	return boundary::shape::box;
@@ -143,6 +145,13 @@ boundary * set::add(const std::string & name, boundary::shape kind, const passth
 	if (not room.place_valid or room.room.empty() or boundaries.size() >= max_boundaries or not box.valid())
 		return nullptr;
 	boundary b{.name = free_name(name), .room = room.room, .kind = kind};
+	if (kind == boundary::shape::zone)
+	{
+		// Never one that was used before: the PC may still have the screens of a zone that was removed
+		b.id = std::time(nullptr);
+		for (const auto & other: boundaries)
+			b.id = std::max(b.id, other.id + 1);
+	}
 	put(b, box, room);
 	boundaries.push_back(b);
 	selected = boundaries.size() - 1;
@@ -212,8 +221,10 @@ void set::update(const body & who, const box_set & room, float seconds, bool eve
 		float want = 0;
 		if (everything)
 			want = 1;
+		else if (b.kind == boundary::shape::zone)
+			want = 0;
 		else if (b.near and b.enabled and options.boundaries)
-			// Visible from the start: a warning that begins at nothing is noticed too late
+		// Visible from the start: a warning that begins at nothing is noticed too late
 		{
 			// An own distance also moves the one of full strength
 			const float full = options.full * show / options.show;
@@ -240,6 +251,30 @@ void set::room_saved(const std::string & name, const box_set & room)
 		}
 }
 
+std::string set::shared_zones(const box_set & room) const
+{
+	if (not room.place_valid or room.room.empty())
+		return {};
+	std::ostringstream json;
+	json << std::fixed << std::setprecision(3) << "{\"room\":" << json_string(room.room) << ",\"zones\":[";
+	for (const char * comma = ""; const auto & b: boundaries)
+	{
+		passthrough_box box = b.box;
+		if (b.kind != boundary::shape::zone or not here(b, room) or not sane(box))
+			continue;
+		// A line of the Android log holds 4000 characters
+		if (json.tellp() > 2700)
+			break;
+		json << comma << "{\"id\":" << b.id << ",\"name\":" << json_string(b.name.size() > 60 ? "Screens" : b.name) << ",\"enabled\":" << (b.enabled ? "true" : "false");
+		comma = ",";
+		for (const auto & [key, member]: box_fields)
+			json << ",\"" << key << "\":" << member(box);
+		json << "}";
+	}
+	json << "]}";
+	return json.str();
+}
+
 // inf and nan are not valid json, see box_set::save
 void set::save(std::ostream & json) const
 {
@@ -261,6 +296,8 @@ void set::save(std::ostream & json) const
 		if (not sane(box))
 			continue;
 		json << comma << "{\"name\":" << json_string(b.name) << ",\"room\":" << json_string(b.room) << ",\"kind\":\"" << shapes[int(b.kind)] << "\",\"enabled\":" << (b.enabled ? "true" : "false");
+		if (b.id)
+			json << ",\"id\":" << b.id;
 		comma = ",";
 		for (const auto & [key, member]: box_fields)
 			json << ",\"" << key << "\":" << member(box);
@@ -290,6 +327,8 @@ void set::load(const simdjson::dom::element & root)
 		boundary b{.name = text(e["name"], "Boundary"), .room = text(e["room"], ""), .kind = shape(e["kind"]), .box = {.front = 0, .sides = 0}};
 		if (bool v; not e["enabled"].get(v))
 			b.enabled = v;
+		if (int64_t v; not e["id"].get(v))
+			b.id = v;
 		for (const auto & [key, member]: box_fields)
 			member(b.box) = number(e[key], member(b.box));
 		b.from.load(e);
@@ -378,7 +417,7 @@ void plan::drop_known(const std::vector<boundary> & boundaries)
 		const auto a = s.box.get_volume();
 		return std::ranges::any_of(boundaries, [&](const boundary & b) {
 			const auto c = b.box.get_volume();
-			return b.room == room and std::hypot(a.center.x - c.center.x, a.center.z - c.center.z) < 0.25f and
+			return b.kind != boundary::shape::zone and b.room == room and std::hypot(a.center.x - c.center.x, a.center.z - c.center.z) < 0.25f and
 			       std::abs(a.half.x * a.half.z - c.half.x * c.half.z) < 0.5f * std::max(a.half.x * a.half.z, c.half.x * c.half.z) + 0.02f;
 		});
 	});

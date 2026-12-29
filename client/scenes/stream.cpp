@@ -1480,6 +1480,7 @@ void scenes::stream::check_saved_room()
 		config.boxes.room_saved(p->first);
 		guard_room_found();
 		shared_boxes.clear();
+		shared_zones.clear();
 		config.save();
 		finder.found();
 		spdlog::info("Saved room {}, {} boxes in this layout", p->first, config.boxes.boxes().size());
@@ -1540,6 +1541,7 @@ void scenes::stream::check_found_room()
 	const int off = std::max(room_match(id), 0);
 	if (place)
 		guard_room_found(off);
+	shared_zones.clear();
 	shared_boxes.clear(); // the recorder may have been restarted: tell it again
 	if (not scan or not scan->automatic)
 		config.box_enabled = true;
@@ -1580,6 +1582,11 @@ void scenes::stream::share_boxes(XrTime now)
 	{
 		spdlog::info("scanthings {}", boxes);
 		shared_boxes = std::move(boxes);
+	}
+	if (auto zones = config.guard.shared_zones(config.boxes); not zones.empty() and zones != shared_zones)
+	{
+		spdlog::info("scanzones {}", zones);
+		shared_zones = std::move(zones);
 	}
 
 	if (pending_things == 0)

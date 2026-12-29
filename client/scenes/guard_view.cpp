@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 #include "guard_view.h"
 
 #include "application.h"
@@ -227,7 +226,9 @@ bool guard_view::prepare(const room_guard::set & set, const box_set & room, cons
 		if (b.light <= 0 or not set.here(b, room))
 			continue;
 		if (show_all)
-			add(b.box, i == set.selected and not set.cutout_chosen ? room_guard::colour(0.1, 1, 0.25) : room_guard::colour(1, 0.45, 0), {0, 0, b.enabled ? 0.8f : 0.3f, 0});
+			add(b.box, i == set.selected and not set.cutout_chosen ? room_guard::colour(0.1, 1, 0.25) : b.kind == room_guard::boundary::shape::zone ? room_guard::colour(0.75, 0.4, 1)
+			                                                                                                                                        : room_guard::colour(1, 0.45, 0),
+			    {0, 0, b.enabled ? 0.8f : 0.3f, 0});
 		else if (const float show = b.from.distance(o.show); std::isinf(show))
 			add(b.box, room_guard::colour(1, 0.3, 0), {0, 0, b.light * o.boundaries_strength, 0});
 		else

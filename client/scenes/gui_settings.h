@@ -65,6 +65,7 @@ struct settings_context
 	std::function<void()> show_room;                     // draw the saved room over the real one, and move it by hand
 	std::function<void()> save_scanned_room;             // make the last recording the saved room
 	std::function<void()> edit_room;                     // change boxes and boundaries by pointing at them
+	std::function<void(const char *, int64_t)> screens;  // arrange, done or clear: the screens of a zone
 };
 
 // what the window of the room editor needs
@@ -120,5 +121,7 @@ void settings_room_editor(const settings_context &, const edit_context &);
 void settings_debug(const settings_context &);
 // What the room scan recorder on the PC is doing, empty if it is not running
 std::optional<std::string> pc_recorder_status();
+// What the screen zones on the PC are doing, and with which zone. Empty if nothing answers
+std::optional<std::pair<std::string, int64_t>> pc_screens_status();
 
 } // namespace wivrn::gui

@@ -458,6 +458,14 @@ wivrn::gui::settings_context scenes::stream::make_settings_context()
 		        pending_stage = stage_changes;
 		        spdlog::info("scanroom save {}", pending_save); },
 	        .edit_room = [this] { open_editor(); },
+	        .screens = [this](const char * what, int64_t zone) {
+		        // The PC does it: shared/screens.py of room-scan
+		        spdlog::info("scanscreens {} {}", what, zone);
+		        if (what == std::string_view("arrange"))
+		        {
+			        show_toast(_("Your screens appear in front of you: grab them and put them where they belong.\nThen open this menu again and press \"Finished\""), true);
+			        next_gui_status = stream_tab::hidden;
+		        } },
 	};
 }
 

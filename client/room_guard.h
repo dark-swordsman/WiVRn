@@ -72,6 +72,7 @@ struct boundary
 		wall, // from the floor up
 		box, // something with a depth
 		edge, // a line, such as the edge of a table
+		zone, // warns of nothing: while the user is in it, the PC shows the screens that belong to it
 	};
 	std::string name;
 	std::string room; // the saved room it belongs to
@@ -79,6 +80,7 @@ struct boundary
 	bool enabled = true;
 	shown_from from;
 	passthrough_box box; // in the coordinates of that room, without space in front and on the sides
+	int64_t id = 0; // of a zone: the PC keeps its screens under this number, also when it gets another name
 
 	// Not saved, see update()
 	bool near = false;
@@ -133,6 +135,9 @@ struct set
 
 	// Fades the boundaries. seconds: since the last call. everything: show all, for the settings page
 	void update(const body & who, const box_set & room, float seconds, bool everything = false);
+
+	// The zones of the room for the PC, in its coordinates. Empty while its place is not known
+	std::string shared_zones(const box_set & room) const;
 
 	// The last recording becomes the saved room. Call before box_set::room_saved: `room` still has the old name and place.
 	// Boundaries of the old room move along if its place is known, otherwise they stay with the old room

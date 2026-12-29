@@ -822,6 +822,15 @@ std::optional<std::string> pc_recorder_status()
 	return std::nullopt;
 }
 
+std::optional<std::pair<std::string, int64_t>> pc_screens_status()
+{
+	long long when = 0, zone = 0;
+	char what[24]{};
+	if (sscanf(pc_property("debug.roomscan.screens").c_str(), "%lld %23s %lld", &when, what, &zone) < 2 or std::abs((long long)time(nullptr) - when) > 40)
+		return std::nullopt;
+	return std::pair{std::string(what), int64_t(zone)};
+}
+
 void settings_debug(const settings_context & ctx)
 {
 	auto & config = ctx.config;

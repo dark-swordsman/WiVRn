@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 // The part of the streaming scene for warnings about the real room, see room_guard.h
 
 #include "stream.h"
@@ -27,8 +26,8 @@
 #include "gui_settings.h"
 #include "render/imgui_impl.h"
 #include "stage_changes.h"
-#include "utils/pc_property.h"
 #include "utils/i18n.h"
+#include "utils/pc_property.h"
 
 #include <spdlog/spdlog.h>
 
@@ -220,6 +219,11 @@ wivrn::gui::guard_context scenes::stream::guard_settings()
 	        .undo_scan = [] { spdlog::info("scanroom undo"); },
 	        .edit = [this] { open_editor(); },
 	        .mark = [this](room_guard::boundary::shape kind) {
+		        if (kind == room_guard::boundary::shape::zone)
+		        {
+			        add_zone();
+			        return;
+		        }
 		        guard_tool = boundary_tool{.kind = kind};
 		        next_gui_status = stream_tab::foveation_settings; },
 	        .move = [this] {
@@ -328,6 +332,26 @@ bool scenes::stream::save_boundary(const char * name, room_guard::boundary::shap
 	spdlog::info("Boundary saved: {}, {} of them", config.guard.current()->name, config.guard.boundaries.size());
 	if (plan)
 		plan->drop_known(config.guard.boundaries);
+	return true;
+}
+
+bool scenes::stream::add_zone()
+{
+	auto & config = application::get_config();
+	const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), instance.now());
+	if (not head)
+		return false;
+	const float floor = floor_plan() ? floor_plan()->floor + config.boxes.place.shift.y : 0;
+	const glm::vec3 ahead = head->second * glm::vec3{0, 0, -1};
+	constexpr float size = 1.4;
+	passthrough_box box{.yaw = std::atan2(-ahead.x, -ahead.z), .width = size, .depth = size, .above = 2.2, .below = 0, .front = 0, .sides = 0};
+	box.origin = head->first + room_edit::turn(box.yaw) * glm::vec3{0, 0, size / 2};
+	box.origin.y = floor + room_guard::standing_on(head->first.y - floor);
+	if (not config.guard.add("Screens", room_guard::boundary::shape::zone, box, config.boxes))
+		return false;
+	config.guard.cutout_chosen = false;
+	config.save();
+	spdlog::info("Screen zone saved: {}", config.guard.current()->name);
 	return true;
 }
 
@@ -488,11 +512,13 @@ std::vector<glm::vec3> scenes::stream::room_corners() const
 	if (not config.boxes.place_valid)
 		return res;
 	for (const auto & b: config.guard.boundaries)
-		if (config.guard.here(b, config.boxes))
+		if (b.kind != room_guard::boundary::shape::zone and config.guard.here(b, config.boxes))
 		{
 			auto box = b.box;
 			config.boxes.place.move(box);
-			std::ranges::copy(room_edit::corners(box, b.kind == shape::wall ? room_edit::shape::wall : b.kind == shape::edge ? room_edit::shape::edge : room_edit::shape::box), std::back_inserter(res));
+			std::ranges::copy(room_edit::corners(box, b.kind == shape::wall ? room_edit::shape::wall : b.kind == shape::edge ? room_edit::shape::edge
+			                                                                                                                 : room_edit::shape::box),
+			                  std::back_inserter(res));
 		}
 	for (const auto & b: config.boxes.boxes())
 		if (b.anchored and b.box.valid())
@@ -508,7 +534,7 @@ std::vector<room_guard::mark> scenes::stream::adjust_marks() const
 	const auto to_room = config.boxes.place.inverse();
 	std::vector<room_guard::mark> res;
 	for (const auto & b: config.guard.boundaries)
-		if (config.guard.here(b, config.boxes))
+		if (b.kind != room_guard::boundary::shape::zone and config.guard.here(b, config.boxes))
 			room_guard::draw(res, b.box, room_guard::colour(1, 0.45, 0, b.enabled ? 0.8 : 0.4), false);
 	for (const auto & b: config.boxes.boxes())
 		if (b.anchored and b.box.valid())
@@ -676,7 +702,8 @@ void scenes::stream::adjust_room(XrTime now, float period, std::optional<std::pa
 	const auto head = application::locate_controller(application::space(xr::spaces::view), application::space(xr::spaces::world), now);
 	ImGui::TextUnformatted(_S("Grip: hold it and move, the whole room follows slowly"));
 	ImGui::TextUnformatted(_S("Right stick: turn it, or move it up and down"));
-	ImGui::TextUnformatted(t.touched.empty() ? _S("Trigger: touch a real corner that you marked, the room jumps there") : t.touched.size() == 1 ? _S("Now touch another one, far away: that corrects the turn") : fmt::format(_F("Corners touched: {}. More make it better"), t.touched.size()).c_str());
+	ImGui::TextUnformatted(t.touched.empty() ? _S("Trigger: touch a real corner that you marked, the room jumps there") : t.touched.size() == 1 ? _S("Now touch another one, far away: that corrects the turn")
+	                                                                                                                                            : fmt::format(_F("Corners touched: {}. More make it better"), t.touched.size()).c_str());
 	ImGui::TextUnformatted(_S("B: save and close. Hold B: undo"));
 	ImGui::TextUnformatted(fmt::format(_F("Moved {:.1f} cm, turned {:.1f} degrees"), head ? glm::distance(by(head->first), head->first) * 100 : 0, glm::degrees(t.moved.yaw)).c_str());
 	ImGui::TextUnformatted(t.message.empty() ? wivrn::gui::pc_recorder_status().value_or(_("PC recorder: not running")).c_str() : t.message.c_str());

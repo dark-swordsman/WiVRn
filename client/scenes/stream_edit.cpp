@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 // The part of the streaming scene for changing boxes, walls and edges by pointing at them, see room_edit.h
 
 #include "stream.h"
@@ -226,7 +225,7 @@ bool scenes::stream::update_editor(XrTime now, float period)
 	const glm::vec2 half{constants::stream::editor_width / layer.vp_size.x * layer.size.x / 2, constants::stream::editor_height / layer.vp_size.y * layer.size.y / 2};
 	const bool at_window = aim and reach > 0 and std::abs(there.x) < half.x and std::abs(there.y) < half.y;
 	// A press belongs to where it began
-	if (not (trigger or grip) or pressed)
+	if (not(trigger or grip) or pressed)
 		e.on_window = at_window or list_open;
 
 	if (cancel_now and e.drag)
@@ -446,8 +445,11 @@ std::vector<room_guard::mark> scenes::stream::editor_marks() const
 	for (const auto & t: editor_things())
 	{
 		const bool enabled = t.cutout ? config.boxes.boxes()[t.index].enabled : config.guard.boundaries[t.index].enabled;
-		const float strength = e.pointed == t or e.selected == t ? 1 : enabled ? 0.55 : 0.25;
-		const uint32_t colour = e.selected == t ? room_guard::colour(0.1, 1, 0.25, strength) : t.cutout ? room_guard::colour(0.25, 0.65, 1, strength) : room_guard::colour(1, 0.45, 0, strength);
+		const float strength = e.pointed == t or e.selected == t ? 1 : enabled ? 0.55
+		                                                                       : 0.25;
+		const uint32_t colour = e.selected == t ? room_guard::colour(0.1, 1, 0.25, strength) : t.cutout                                                             ? room_guard::colour(0.25, 0.65, 1, strength)
+		                                                                               : config.guard.boundaries[t.index].kind == room_guard::boundary::shape::zone ? room_guard::colour(0.75, 0.4, 1, strength)
+		                                                                                                                                                            : room_guard::colour(1, 0.45, 0, strength);
 		auto box = editor_box(t);
 		to_room.move(box);
 		room_guard::draw(res, box, colour, false);
@@ -507,7 +509,12 @@ void scenes::stream::gui_room_editor()
 		        config.save(); },
 	        .done = [this] { next_gui_status = stream_tab::settings; },
 	        .mark_cutout = mark([ctx] { ctx.enter_box_marking(true); }),
-	        .mark = mark(guard_ctx.mark),
+	        .mark = [this, &config, begin = mark(guard_ctx.mark)](room_guard::boundary::shape kind) {
+		        if (kind != room_guard::boundary::shape::zone)
+			        return begin(kind);
+		        editor_remember("");
+		        if (add_zone())
+			        editor_select(room_editor::thing{false, config.guard.selected}); },
 	};
 
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {20, 20});

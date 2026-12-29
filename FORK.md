@@ -17,7 +17,7 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/scenes/stream_guard.cpp` | Their part of the streaming scene, with the marking and moving tool |
 | `client/room_edit.h` | Editing by pointing: what the ray of a controller hits, and what dragging does. Plain maths |
 | `client/scenes/stream_edit.cpp` | Its part of the streaming scene |
-| `client/room_objects.*` | Cutouts, walls, solid boxes and edges as one list for the menus, and turning one into another. They are still saved in two places |
+| `client/room_objects.*` | Cutouts, walls, solid boxes, edges and screen zones as one list for the menus, and turning one into another. They are still saved in two places |
 | `client/scenes/gui_room.cpp` | The page "Room" with its map and list, and the window of the editor |
 | `client/scenes/gui_setting_list.h` | The `setting` struct, moved out of `gui_settings.cpp` so that our page can use it |
 | `client/auto_find.h` | Decides when to look for the room without being asked, or to suggest it |
@@ -111,6 +111,8 @@ Settings (`room_guard` in `client.json`, defaults): `dots`, `boundaries`, `outli
 **Marking walls:** touch one corner after another with the controller and press A; each press after the first makes a wall from the last corner. A press within 12 cm of the first corner closes the room and finishes. B finishes, holding B takes the last corner back, the sticks set the top and bottom of the next walls.
 
 **Stairs and other floors:** what is marked by somebody whose head is more than 2 m above the recorded floor stands on the floor they are on (head height minus 1.6 m). A wall between two floors reaches from the lower one to the usual height over the upper one. Things whose top is more than 2.1 m below the head do not warn. Settings without `room_boundaries_version` 2 have walls from upstairs that hang too low: they are raised when loaded.
+
+**Screen zones:** a zone where the PC shows its monitors at fixed places while the user is inside. They are saved with the boundaries (`"shape": "zone"`), have a number that is never used twice, and never warn. The app only marks them and has the buttons; it logs `scanzones {...}` and `scanscreens arrange|done|clear NUMBER`, and reads the state from the property `debug.roomscan.screens` (`<unix time> <state> <zone>`). The rest is in [room-scan](https://github.com/dark-swordsman/room-scan) (`docs/SCREENS.md`), and it needs a WayVR that can do it, which the normal one can't.
 
 How it decides:
 - Distance is horizontal, to the nearest of the head and both controllers. Height only counts for things overhead: they are ignored until a hand or the head is less than `above` below them. Hands without controllers don't count.

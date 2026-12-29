@@ -36,6 +36,7 @@ enum class type
 	box,
 	edge,
 	cutout,
+	zone, // screens of the PC
 };
 
 struct ref

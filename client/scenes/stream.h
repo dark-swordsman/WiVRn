@@ -252,7 +252,7 @@ private:
 	int64_t pending_save = 0; // the same for "Save as my room"
 	void check_saved_room();
 	// Boxes shared with other programs on the PC, through its room service
-	std::string shared_boxes; // what the PC was told last
+	std::string shared_boxes, shared_zones; // what the PC was told last
 	XrTime shared_time = 0;
 	int64_t pending_things = 0; // waiting for its rectangles
 	void share_boxes(XrTime now);
@@ -361,6 +361,7 @@ private:
 	void adjust_room(XrTime now, float period, std::optional<std::pair<glm::vec3, glm::quat>> aim, std::optional<glm::vec3> tip);
 	std::vector<glm::vec3> room_corners() const;
 	std::vector<room_guard::mark> adjust_marks() const;
+	bool add_zone(); // a zone for screens, around the user
 	void close_editor();
 	bool update_editor(XrTime now, float period); // true if the controllers belong to the window
 	std::vector<room_editor::thing> editor_things() const;
