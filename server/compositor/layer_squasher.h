@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "scene_depth.h"
 #include "vk/allocation.h"
 
 #include "xrt/xrt_defines.h"
@@ -52,8 +53,23 @@ class layer_squasher
 	vk::raii::DescriptorPool descriptor_pool;
 	std::array<vk::DescriptorSet, 2> descriptor_sets;
 
+	// Only made once it is switched on: nearer layers hide what is behind them
+	struct depth_parts
+	{
+		vk::raii::DescriptorSetLayout ds_layout;
+		vk::raii::PipelineLayout layout;
+		vk::raii::Pipeline pipeline;
+		vk::raii::DescriptorPool descriptor_pool;
+		std::array<vk::DescriptorSet, 2> descriptor_sets;
+		scene_depth scene;
+		depth_parts(vk_bundle &, uint32_t image_array_size, bool partially_bound_desc);
+	};
+	vk_bundle & vk;
+	depth_config depth_file;
+	std::optional<depth_parts> depth;
+
 public:
-	layer_squasher(vk_bundle &, vk::Extent3D target_size);
+	layer_squasher(vk_bundle &, vk::Extent3D target_size, std::filesystem::path depth_file);
 
 	std::tuple<std::array<xrt_pose, 2>,
 	           std::array<xrt_fov, 2>,

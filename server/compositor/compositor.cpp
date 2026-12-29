@@ -31,6 +31,7 @@
 #include "util/u_time.h"
 #include "vk/vk_helpers.h"
 
+#include "driver/configuration.h"
 #include "driver/wivrn_session.h"
 #include "encoder/video_encoder.h"
 #include "inplace_vector.hpp"
@@ -690,7 +691,7 @@ compositor::compositor(wivrn_session & session) :
         sem{make_semaphore(vk)},
         frame_rate(settings[0].fps),
         pacer(U_TIME_1S_IN_NS / frame_rate),
-        squasher(vk, render_extent(session.get_info())),
+        squasher(vk, render_extent(session.get_info()), configuration::get_config_file().parent_path() / "layer-depth.json"),
         foveation(vk, images[0].image.info().extent)
 {
 	comp_base * c_base = this;

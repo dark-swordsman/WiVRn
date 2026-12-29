@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of WiVRn Piano, an unofficial fork of WiVRn. Guide: docs/layer-depth.md
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene_common.glsl"
+layout(set = 0, binding = 5) uniform writeonly restrict image2DArray target;
+
+// Average of each block of pixels, in about even steps of brightness for the eye
+void main()
+{
+	ivec2 size = imageSize(target).xy;
+	if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(size)))) return;
+	vec3 sum = vec3(0.0);
+	for (int y = 0; y < 4; y++)
+		for (int x = 0; x < 4; x++) {
+			vec2 uv = (vec2(gl_GlobalInvocationID.xy) + (vec2(x, y) + 0.5) / 4.0) / vec2(size);
+			sum += textureLod(colour, EYE.image.xy + uv * EYE.image.zw, 0.0).rgb;
+		}
+	imageStore(target, ivec3(gl_GlobalInvocationID.xy, step_.eye), vec4(sqrt(sum / 16.0), 1.0));
+}

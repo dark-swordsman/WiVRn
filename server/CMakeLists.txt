@@ -52,7 +52,7 @@ set(XRT_FEATURE_OPENXR_INTERACTION_VIVE_FOCUS3   ON)
 set(XRT_FEATURE_OPENXR_INTERACTION_TOUCH_PRO     ON)
 set(XRT_FEATURE_OPENXR_INTERACTION_TOUCH_PLUS    ON)
 set(XRT_FEATURE_OPENXR_LAYER_COLOR_SCALE_BIAS    ON)
-set(XRT_FEATURE_OPENXR_LAYER_DEPTH              OFF)
+set(XRT_FEATURE_OPENXR_LAYER_DEPTH               ON) # Piano: used by layer_depth.comp
 set(XRT_FEATURE_OPENXR_VARJO_QUAD_VIEWS         OFF)
 set(XRT_FEATURE_OPENXR_SPACE_UNBOUNDED          OFF)
 
@@ -112,6 +112,7 @@ if (WIVRN_BUILD_SERVER)
 
 			compositor/compositor.cpp
 			compositor/layer_squasher.cpp
+			compositor/scene_depth.cpp
 			compositor/foveation.cpp
 			compositor/pacer.cpp
 
@@ -272,11 +273,17 @@ if (WIVRN_BUILD_SERVER)
 
 	include(CompileGLSL)
 	FetchContent_GetProperties(monado SOURCE_DIR _monado_src)
+	set(WIVRN_GLSL_INCLUDE "${_monado_src}/src/xrt/auxiliary/render/shaders")
 	wivrn_compile_glsl(wivrn-server
 		TARGET_ENV vulkan1.3
 		SHADERS
 			"${_monado_src}/src/xrt/auxiliary/render/shaders/layer.comp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/foveation.comp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/layer_depth.comp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/scene_shrink.comp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/scene_match.comp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/scene_check.comp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/compositor/shaders/scene_fill.comp"
 		)
 
 	target_compile_definitions(wivrn-server PRIVATE JSON_DIAGNOSTICS=1)
@@ -331,4 +338,23 @@ if (WIVRN_BUILD_SERVER_LIBRARY)
 		LIBRARY
 		DESTINATION ${CMAKE_INSTALL_LIBDIR}/wivrn
 		COMPONENT Runtime)
+endif()
+
+if (WIVRN_BUILD_SERVER AND WIVRN_BUILD_TEST)
+	# The merging of layers on its own, for tools/depth/test_depth.py
+	add_executable(squash ../tools/depth/squash.cpp compositor/layer_squasher.cpp compositor/scene_depth.cpp utils/wivrn_vk_bundle.cpp
+		"${CMAKE_CURRENT_BINARY_DIR}/wivrn-server_shaders.cpp")
+	add_dependencies(squash wivrn-server)
+	target_compile_features(squash PRIVATE cxx_std_20)
+	target_compile_definitions(squash PRIVATE VULKAN_HPP_NO_CONSTRUCTORS)
+	target_include_directories(squash SYSTEM PRIVATE "${_monado_src}/src/xrt/compositor/")
+	target_include_directories(squash PRIVATE . "${CMAKE_CURRENT_BINARY_DIR}")
+	target_link_libraries(squash PRIVATE aux_math aux_os aux_render aux_util aux_vk comp_util xrt-external-openxr xrt-interfaces
+		Eigen3::Eigen wivrn-common wivrn-common-server wivrn-external nlohmann_json::nlohmann_json)
+	# A pretend game for tools/depth/run_all.py
+	find_library(OPENXR_LOADER openxr_loader)
+	if (OPENXR_LOADER)
+		add_executable(still_game ../tools/depth/still_game.cpp)
+		target_link_libraries(still_game PRIVATE ${OPENXR_LOADER} Vulkan::Vulkan)
+	endif()
 endif()

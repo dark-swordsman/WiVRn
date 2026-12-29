@@ -18,6 +18,9 @@ function(compile_glsl_aux shader_stage shader_name glsl_filename output target_e
     else()
         set(SHADER_FLAGS )
     endif()
+    if (WIVRN_GLSL_INCLUDE)
+        list(APPEND SHADER_FLAGS "-I${WIVRN_GLSL_INCLUDE}")
+    endif()
 
     add_custom_command(
         OUTPUT "${SPV_FILE}-nopt"

@@ -204,9 +204,32 @@ vk::raii::ImageView make_view(wivrn::vk_bundle & vk, image_allocation & image, v
 	return res;
 }
 
-vk::raii::DescriptorSetLayout make_ds_layout(wivrn::vk_bundle & vk, uint32_t image_array_size, bool partially_bound_desc)
+// what layer_depth.comp wants to know
+struct depth_push
 {
-	std::array bindings{
+	float tolerance;
+	float soft;
+	float sure;
+	uint32_t show;
+};
+
+// WayVR says with a tiny offset of the opacity what may hide a window: 1 not the game, 2 nothing. No picture shows it
+uint32_t get_mark(const xrt_layer_data & data)
+{
+	if (not(data.flags & XRT_LAYER_COMPOSITION_COLOR_BIAS_SCALE))
+		return 0;
+	int mark = std::lround(data.color_bias.a * -10000);
+	return mark == 1 or mark == 2 ? mark : 0;
+}
+
+bool has_place(const comp_layer & layer)
+{
+	return layer.data.type == XRT_LAYER_QUAD or (layer.data.type == XRT_LAYER_CYLINDER and layer.data.cylinder.radius < INFINITY);
+}
+
+vk::raii::DescriptorSetLayout make_ds_layout(wivrn::vk_bundle & vk, uint32_t image_array_size, bool partially_bound_desc, bool with_depth = false)
+{
+	std::vector bindings{
 	        vk::DescriptorSetLayoutBinding{
 	                .binding = 0,
 	                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
@@ -226,19 +249,30 @@ vk::raii::DescriptorSetLayout make_ds_layout(wivrn::vk_bundle & vk, uint32_t ima
 	                .stageFlags = vk::ShaderStageFlagBits::eCompute,
 	        },
 	};
-	std::array<vk::DescriptorBindingFlags, std::size(bindings)> flags{
+	std::vector<vk::DescriptorBindingFlags> flags{
 	        vk::DescriptorBindingFlagBits::ePartiallyBound,
 	        vk::DescriptorBindingFlagBits::ePartiallyBound,
 	        vk::DescriptorBindingFlags{},
 	};
+	if (with_depth)
+		for (uint32_t i: {4, 5})
+		{
+			bindings.push_back({
+			        .binding = i,
+			        .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+			        .descriptorCount = 1,
+			        .stageFlags = vk::ShaderStageFlagBits::eCompute,
+			});
+			flags.push_back({});
+		}
 
 	vk::StructureChain info{
 	        vk::DescriptorSetLayoutCreateInfo{
-	                .bindingCount = bindings.size(),
+	                .bindingCount = uint32_t(bindings.size()),
 	                .pBindings = bindings.data(),
 	        },
 	        vk::DescriptorSetLayoutBindingFlagsCreateInfo{
-	                .bindingCount = flags.size(),
+	                .bindingCount = uint32_t(flags.size()),
 	                .pBindingFlags = flags.data(),
 	        }};
 
@@ -249,18 +283,21 @@ vk::raii::DescriptorSetLayout make_ds_layout(wivrn::vk_bundle & vk, uint32_t ima
 	vk.name(*res, "layer squasher descriptor set layout");
 	return res;
 }
-vk::raii::PipelineLayout make_layout(wivrn::vk_bundle & vk, vk::DescriptorSetLayout ds_layout)
+vk::raii::PipelineLayout make_layout(wivrn::vk_bundle & vk, vk::DescriptorSetLayout ds_layout, bool with_depth = false)
 {
+	vk::PushConstantRange push{.stageFlags = vk::ShaderStageFlagBits::eCompute, .size = sizeof(depth_push)};
 	vk::raii::PipelineLayout res(vk.device,
 	                             vk::PipelineLayoutCreateInfo{
 	                                     .setLayoutCount = 1,
 	                                     .pSetLayouts = &ds_layout,
+	                                     .pushConstantRangeCount = with_depth ? 1u : 0u,
+	                                     .pPushConstantRanges = &push,
 	                             });
 	vk.name(*res, "layer squasher pipeline layout");
 	return res;
 }
 
-vk::raii::Pipeline make_pipeline(wivrn::vk_bundle & vk, uint32_t image_array_size, vk::PipelineLayout layout)
+vk::raii::Pipeline make_pipeline(wivrn::vk_bundle & vk, uint32_t image_array_size, vk::PipelineLayout layout, const char * shader = "layer")
 {
 	auto specialization = make_specialization_constants(
 	        int32_t(0),     // unused
@@ -273,7 +310,7 @@ vk::raii::Pipeline make_pipeline(wivrn::vk_bundle & vk, uint32_t image_array_siz
 	        vk::ComputePipelineCreateInfo{
 	                .stage = {
 	                        .stage = vk::ShaderStageFlagBits::eCompute,
-	                        .module = *vk.load_shader("layer"),
+	                        .module = *vk.load_shader(shader),
 	                        .pName = "main",
 	                        .pSpecializationInfo = specialization,
 	                },
@@ -289,7 +326,7 @@ vk::raii::DescriptorPool make_ds_pool(wivrn::vk_bundle & vk, uint32_t image_arra
 	std::array pool_sizes{
 	        vk::DescriptorPoolSize{
 	                .type = vk::DescriptorType::eCombinedImageSampler,
-	                .descriptorCount = view_size * image_array_size,
+	                .descriptorCount = view_size * (image_array_size + 2),
 	        },
 	        vk::DescriptorPoolSize{
 	                .type = vk::DescriptorType::eStorageImage,
@@ -317,7 +354,24 @@ vk::raii::DescriptorPool make_ds_pool(wivrn::vk_bundle & vk, uint32_t image_arra
 namespace wivrn
 {
 
-layer_squasher::layer_squasher(vk_bundle & vk, vk::Extent3D target_size) :
+layer_squasher::depth_parts::depth_parts(vk_bundle & vk, uint32_t image_array_size, bool partially_bound_desc) :
+        ds_layout{make_ds_layout(vk, image_array_size, partially_bound_desc, true)},
+        layout{make_layout(vk, *ds_layout, true)},
+        pipeline{make_pipeline(vk, image_array_size, *layout, "layer_depth")},
+        descriptor_pool{make_ds_pool(vk, image_array_size)},
+        scene{vk}
+{
+	std::array layouts = {*ds_layout, *ds_layout};
+	auto sets = vk.device.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{
+	        .descriptorPool = descriptor_pool,
+	        .descriptorSetCount = uint32_t(descriptor_sets.size()),
+	        .pSetLayouts = layouts.data(),
+	});
+	for (int i = 0; i < view_count; ++i)
+		descriptor_sets[i] = sets[i].release();
+}
+
+layer_squasher::layer_squasher(vk_bundle & vk, vk::Extent3D target_size, std::filesystem::path depth_file) :
         partially_bound_desc{bool(std::get<vk::PhysicalDeviceVulkan12Features>(vk.feat).descriptorBindingPartiallyBound)},
         image_array_size{std::min<uint32_t>(vk.physical_device.getProperties().limits.maxPerStageDescriptorSampledImages, RENDER_MAX_IMAGES_SIZE)},
         clamp_to_border_black{vk.device,
@@ -368,7 +422,9 @@ layer_squasher::layer_squasher(vk_bundle & vk, vk::Extent3D target_size) :
         ds_layout{make_ds_layout(vk, image_array_size, partially_bound_desc)},
         layout{make_layout(vk, *ds_layout)},
         pipeline{make_pipeline(vk, image_array_size, *layout)},
-        descriptor_pool{make_ds_pool(vk, image_array_size)}
+        descriptor_pool{make_ds_pool(vk, image_array_size)},
+        vk{vk},
+        depth_file{std::move(depth_file)}
 {
 	{
 		std::array layouts = {*ds_layout, *ds_layout};
@@ -409,6 +465,42 @@ layer_squasher::do_layers(
 	        },
 	};
 
+	// Is there anything to hide?
+	const auto & settings = depth_file.get();
+	const std::span all(layers.layers, layers.layer_count);
+	const auto * game = get_projection_layer(layers);
+	const bool sent = game and game->data.type == XRT_LAYER_PROJECTION_DEPTH;
+	const bool want_game = game and (settings.game == depth_settings::game_depth::estimate or (sent and settings.game == depth_settings::game_depth::exact)) and
+	                       std::ranges::any_of(all, [](const auto & l) { return has_place(l) and get_mark(l.data) == 0; });
+	const bool use_depth = want_game or (settings.overlays and std::ranges::count_if(all, has_place) > 1);
+	depth_push push{
+	        .tolerance = settings.overlays ? settings.tolerance : -1,
+	        .soft = 0.02,
+	        .sure = settings.sure,
+	        .show = settings.show,
+	};
+	if (use_depth)
+	{
+		if (not depth)
+			depth.emplace(vk, image_array_size, partially_bound_desc);
+		if (want_game and not sent)
+		{
+			std::array<scene_depth::eye, 2> eyes;
+			for (uint32_t view = 0; view < view_count; ++view)
+			{
+				const auto & v = game->data.proj.v[view];
+				eyes[view] = {
+				        .colour = get_image_view(&get_layer_image(*game, view, v.sub.image_index), game->data.flags, v.sub.array_index),
+				        .pose = v.pose,
+				        .fov = v.fov,
+				};
+				set_post_transform_rect(&game->data, &v.sub.norm_rect, false, &eyes[view].rect);
+			}
+			const auto & e = game->data.proj.v[0].sub.rect.extent;
+			push.soft = depth->scene.estimate(cmd, eyes, {uint32_t(e.w), uint32_t(e.h)}, settings.shrink, game->data.timestamp);
+		}
+	}
+
 	vk::ImageMemoryBarrier im_barrier{
 	        .dstAccessMask = vk::AccessFlagBits::eShaderWrite,
 	        .oldLayout = vk::ImageLayout::eUndefined,
@@ -428,7 +520,7 @@ layer_squasher::do_layers(
 	        {},
 	        {},
 	        im_barrier);
-	cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
+	cmd.bindPipeline(vk::PipelineBindPoint::eCompute, use_depth ? *depth->pipeline : *pipeline);
 
 	for (int view = 0; view < view_count; ++view)
 	{
@@ -551,6 +643,15 @@ layer_squasher::do_layers(
 				        .angle_down = std::min(layer_fov.angle_down, all_layers_fov.angle_down),
 				};
 			ubo.layers[cur_layer].layer_data.unpremultiplied_alpha = is_layer_unpremultiplied(&layer.data);
+			ubo.layers[cur_layer].layer_data._padding0 = get_mark(data);
+			ubo.layers[cur_layer].image_info._padding0 = not want_game or &layer != game ? 0 : sent ? 2
+			                                                                                        : 1;
+			if (use_depth and data.type == XRT_LAYER_PROJECTION_DEPTH)
+			{
+				// 1/distance goes evenly from the one to the other
+				const auto & d = data.depth.d[view];
+				ubo.layers[cur_layer].eq2_data = {d.min_depth, d.max_depth, 1 / d.near_z, 1 / d.far_z};
+			}
 			apply_bias_and_scale_from_layer(
 			        &data,
 			        &ubo.layers[cur_layer].color_scale,
@@ -593,29 +694,57 @@ layer_squasher::do_layers(
 		        .range = vk::WholeSize,
 		};
 
-		std::array writes = {
+		const auto set = use_depth ? depth->descriptor_sets[view] : descriptor_sets[view];
+		std::vector writes = {
 		        vk::WriteDescriptorSet{
-		                .dstSet = descriptor_sets[view],
+		                .dstSet = set,
 		                .dstBinding = 0,
 		                .descriptorCount = uint32_t(cur_image),
 		                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
 		                .pImageInfo = src_image_info.data(),
 		        },
 		        vk::WriteDescriptorSet{
-		                .dstSet = descriptor_sets[view],
+		                .dstSet = set,
 		                .dstBinding = 2,
 		                .descriptorCount = 1,
 		                .descriptorType = vk::DescriptorType::eStorageImage,
 		                .pImageInfo = &target_image_info,
 		        },
 		        vk::WriteDescriptorSet{
-		                .dstSet = descriptor_sets[view],
+		                .dstSet = set,
 		                .dstBinding = 3,
 		                .descriptorCount = 1,
 		                .descriptorType = vk::DescriptorType::eUniformBuffer,
 		                .pBufferInfo = &ubo_info,
 		        },
 		};
+
+		std::array<vk::DescriptorImageInfo, 2> scene_info;
+		if (use_depth)
+		{
+			// always something valid, also if the shader won't look at it
+			const bool made = want_game and not sent;
+			scene_info = {
+			        vk::DescriptorImageInfo{
+			                .sampler = *clamp_to_edge,
+			                .imageView = made ? depth->scene.nearness(view) : src_image_info[0].imageView,
+			                .imageLayout = made ? vk::ImageLayout::eGeneral : vk::ImageLayout::eShaderReadOnlyOptimal,
+			        },
+			        vk::DescriptorImageInfo{
+			                .sampler = *clamp_to_edge,
+			                .imageView = made ? depth->scene.colour(view) : src_image_info[0].imageView,
+			                .imageLayout = made ? vk::ImageLayout::eGeneral : vk::ImageLayout::eShaderReadOnlyOptimal,
+			        },
+			};
+			for (uint32_t i: {0, 1})
+				writes.push_back({
+				        .dstSet = set,
+				        .dstBinding = 4 + i,
+				        .descriptorCount = 1,
+				        .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+				        .pImageInfo = &scene_info[i],
+				});
+		}
 
 		if (not partially_bound_desc)
 		{
@@ -629,7 +758,9 @@ layer_squasher::do_layers(
 		else
 			device.updateDescriptorSets(writes, {});
 
-		cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, 0, descriptor_sets[view], {});
+		cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, use_depth ? *depth->layout : *layout, 0, set, {});
+		if (use_depth)
+			cmd.pushConstants<depth_push>(*depth->layout, vk::ShaderStageFlagBits::eCompute, 0, push);
 		auto [w, h] = calc_dispatch_dims_1_view(viewports[view]);
 		cmd.dispatch(w, h, 1);
 	}

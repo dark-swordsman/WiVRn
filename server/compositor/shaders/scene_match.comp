@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of WiVRn Piano, an unofficial fork of WiVRn. Guide: docs/layer-depth.md
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene_common.glsl"
+layout(set = 0, binding = 5) uniform writeonly restrict image2DArray target;
+
+const int R = 2;
+const int N = (2 * R + 1) * (2 * R + 1);
+const int MAX_STEPS = 64;
+const float SAME_COLOUR = 15.0;  // how much less another colour counts
+const float TEXTURE = 0.00002;   // less difference than this in the surroundings is a plain surface
+const float UNIQUE = 0.004;      // the best distance must fit better than any other by this much
+
+// For each distance: does the other eye see the same there? The surroundings count as far as they have the same colour
+void main()
+{
+	ivec2 size = imageSize(target).xy;
+	ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(at, size))) return;
+
+	vec3 mine[N];
+	vec3 rays[N];
+	float weights[N];
+	vec3 centre = texelFetch(small, ivec3(at, step_.eye), 0).rgb;
+	float total = 0.0;
+	vec3 mean = vec3(0.0), square = vec3(0.0);
+	for (int y = -R; y <= R; y++)
+		for (int x = -R; x <= R; x++) {
+			int i = (y + R) * (2 * R + 1) + x + R;
+			ivec2 q = clamp(at + ivec2(x, y), ivec2(0), size - 1);
+			mine[i] = texelFetch(small, ivec3(q, step_.eye), 0).rgb;
+			rays[i] = ray((vec2(q) + 0.5) / vec2(size));
+			vec3 d = mine[i] - centre;
+			weights[i] = exp(-dot(d, d) * SAME_COLOUR - float(x * x + y * y) * 0.08);
+			total += weights[i];
+			mean += weights[i] * mine[i];
+			square += weights[i] * mine[i] * mine[i];
+		}
+	mean /= total;
+	float texture_ = dot(max(square / total - mean * mean, 0.0), vec3(1.0));
+
+	float costs[MAX_STEPS];
+	int best = 0;
+	int steps = min(ubo.steps, MAX_STEPS);
+	for (int s = 0; s < steps; s++) {
+		float cost = 0.0, seen = 0.0;
+		float nearness = float(s) * ubo.nearness_step;
+		for (int i = 0; i < N; i++) {
+			vec3 o = project(EYE.to_other, OTHER.tangents, rays[i], nearness);
+			if (!inside(o.xy)) continue;
+			vec3 d = abs(textureLod(small, vec3(o.xy, 1 - step_.eye), 0.0).rgb - mine[i]);
+			cost += weights[i] * min(d.r + d.g + d.b, 0.5);
+			seen += weights[i];
+		}
+		// what the other eye can't see fits nowhere
+		costs[s] = seen < 0.5 * total ? 0.5 : cost / seen;
+		if (costs[s] < costs[best]) best = s;
+	}
+	float second = 1.0;
+	for (int s = 0; s < steps; s++)
+		if (abs(s - best) > 2) second = min(second, costs[s]);
+
+	float refine = 0.0;
+	if (best > 0 && best < steps - 1) {
+		float a = costs[best - 1], b = costs[best], c = costs[best + 1];
+		refine = clamp((a - c) / max(2.0 * (a - 2.0 * b + c), 1e-5), -0.5, 0.5);
+	}
+	// Sure: it fits, it fits much better than any other distance, and there is something to compare
+	float fits = 1.0 - smoothstep(0.06, 0.2, costs[best]);
+	float unique = smoothstep(UNIQUE, UNIQUE * 5.0, second - costs[best]) * smoothstep(1.1, 1.6, second / max(costs[best], 1e-3));
+	float sure = costs[best] >= 0.5 ? 0.0 : fits * unique * smoothstep(TEXTURE, TEXTURE * 10.0, texture_);
+	imageStore(target, ivec3(at, step_.eye), vec4((float(best) + refine) * ubo.nearness_step, sure, 0.0, 0.0));
+}

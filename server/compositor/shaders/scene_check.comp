@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of WiVRn Piano, an unofficial fork of WiVRn. Guide: docs/layer-depth.md
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene_common.glsl"
+layout(set = 0, binding = 5) uniform writeonly restrict image2DArray target;
+
+// Both eyes must agree. What the last frame knew helps where this one is not sure, and calms the rest
+void main()
+{
+	ivec2 size = imageSize(target).xy;
+	ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(at, size))) return;
+	vec2 v = texelFetch(before, ivec3(at, step_.eye), 0).rg;
+	vec3 r = ray((vec2(at) + 0.5) / vec2(size));
+	float close = 2.0 * ubo.nearness_step;
+
+	vec3 o = project(EYE.to_other, OTHER.tangents, r, v.r);
+	if (inside(o.xy)) {
+		vec2 there = texelFetch(before, ivec3(clamp(ivec2(o.xy * vec2(size)), ivec2(0), size - 1), 1 - step_.eye), 0).rg;
+		v.g *= abs(there.r - o.z) < close ? 1.0 : 0.0;
+	} else {
+		v.g = 0.0;
+	}
+
+	if (ubo.has_past != 0) {
+		// Where was this point? If not sure of its distance, look where it would be with the old one
+		vec3 p = project(EYE.to_past, EYE.past_tangents, r, v.r);
+		if (v.g < 0.3) {
+			vec3 guess = project(EYE.to_past, EYE.past_tangents, r, 0.0);
+			if (inside(guess.xy)) p = project(EYE.to_past, EYE.past_tangents, r, textureLod(past, vec3(guess.xy, step_.eye), 0.0).r);
+		}
+		if (inside(p.xy)) {
+			vec2 old = texelFetch(past, ivec3(clamp(ivec2(p.xy * vec2(size)), ivec2(0), size - 1), step_.eye), 0).rg;
+			old.g *= 0.85;
+			if (abs(old.r - v.r) < close) {
+				v.r = mix(v.r, old.r, clamp(0.7 * old.g / max(old.g + v.g, 1e-3) + 0.15, 0.0, 0.7));
+				v.g = min(1.0, max(old.g, v.g) + 0.1 * v.g);
+			} else if (old.g > v.g) {
+				v = old * vec2(1.0, 0.8);
+			}
+		}
+	}
+	imageStore(target, ivec3(at, step_.eye), vec4(v, 0.0, 0.0));
+}

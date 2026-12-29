@@ -2,7 +2,7 @@
 
 An unofficial version of the WiVRn headset app that shows passthrough inside boxes around a real piano, desk or other things, and records rooms so the boxes can be put back after the coordinates jump. Experimental, tested on one Quest 2.
 
-Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it works with the normal WiVRn server and adds nothing to the network protocol. Written by an AI assistant (Claude), so it must not be sent to WiVRn as a pull request, and its bugs must not be reported there (see their CONTRIBUTING.md and AGENTS.md).
+Branch `piano-box`, based on WiVRn v26.11. The headset app works with the normal WiVRn server and adds nothing to the network protocol. The server has one optional change of its own, [layer depth](docs/layer-depth.md), off by default. Written by an AI assistant (Claude), so it must not be sent to WiVRn as a pull request, and its bugs must not be reported there (see their CONTRIBUTING.md and AGENTS.md).
 
 ## Our own files (no conflicts expected)
 
@@ -25,6 +25,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/stage_changes.h` | Counts and logs the times the headset moved its coordinates |
 | `build-piano.sh`, `install-piano.sh` | Build and install the app |
 | `tools/sim/` | Runs the app on a PC with a simulated headset, and its tests: [docs/simulated-headset.md](docs/simulated-headset.md) |
+| `server/compositor/scene_depth.*`, `server/compositor/shaders/layer_depth.comp`, `scene_*` | Windows and the game hide each other by distance: [docs/layer-depth.md](docs/layer-depth.md) |
+| `tools/depth/`, `build-depth.sh` | Its tests, and building the server on the PC for them |
 | `client/utils/pc_property.h` | Reads a message from the PC: a system property on the Quest, a file for the simulated headset |
 
 ## Changes in WiVRn's files
@@ -42,6 +44,8 @@ Branch `piano-box`, based on WiVRn v26.11. Only the headset app is changed: it w
 | `client/scenes/stream_tracking.cpp` | One line: logs the height setting | |
 | `client/xr/session.*` | `partial_passthrough`: keeps the headset's boundary visible when only the box shows the room | `update_boundary_visibility()` |
 | `client/decoder/raw_decoder.cpp`, `client/render/imgui_impl.cpp` | Only with `WIVRN_SIM`, which the Quest build never sets: RGBA video, and menu labels for the test script | Nothing for the Quest |
+| `server/compositor/layer_squasher.*`, `compositor.cpp` | The second shader and its settings file. Without the file the original path runs | `layer_depth.comp` is a copy of Monado's `layer.comp`: compare after an update of Monado |
+| `server/CMakeLists.txt`, `cmake/CompileGLSL.cmake` | The new files, depth layers of OpenXR switched on, `squash` and `still_game` for the tests | |
 | `CMakeLists.txt`, `tools/CMakeLists.txt` | Option `WIVRN_BUILD_SIM`, off by default | |
 
 ## Link with the PC (room scans)
